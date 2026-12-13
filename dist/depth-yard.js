@@ -1,5 +1,6 @@
 import { Vec3 } from "./vendor/cannon-es.js";
 import { DepthWorld, halfHeight, launchVelocity } from "./yard-physics.js";
+import { HandThrow } from "./hand-throw.js";
 import { YardView } from "./yard-view.js";
 
 const asVec = (p) => new Vec3(p.x, p.y, p.z);
@@ -19,6 +20,8 @@ export class DepthYard {
     this.view.resize(w, h);
   }
   cancel() {
+    if (this.grip?.motion && this.sim.held)
+      this.sim.held.body.velocity.setZero();
     this.sim.release();
     this.aim = null;
     this.grip = null;
@@ -108,6 +111,7 @@ export class DepthYard {
       start: { ...uv },
       origin: asVec(hit.p),
       basePalm: palm,
+      motion: assist && hit.body.kind === "ball" ? new HandThrow() : null,
       depth: 0,
 
       sticky: false,
@@ -115,6 +119,7 @@ export class DepthYard {
       last: asVec(hit.p),
       velocity: new Vec3(),
     };
+    this.grip.motion?.sample(time, palm, hit.p.x, hit.p.y);
     return true;
   }
   move(uv, time, paused, palm) {
@@ -126,6 +131,17 @@ export class DepthYard {
       g.depth += 0.4 * (Math.max(-8, Math.min(8, -raw * 14)) - g.depth);
     }
     const b = this.sim.held.body;
+    if (g.motion && !paused) {
+      const plane = this.view.vertical(uv, g.origin.z);
+      g.motion.sample(time, palm, plane.x, plane.y);
+      // Keep the ball with the hand before release. Depth speed is measured
+      // independently of the spring and of the oblique camera projection.
+      const to = asVec(plane);
+      to.y = Math.max(0.5, to.y + 0.28);
+      to.z = Math.max(-11.5, Math.min(7.5, g.origin.z + g.depth * 0.45));
+      this.sim.move(to, false);
+      return;
+    }
     if (this.sim.mode === "throw" && !paused) {
       const hit = this.view.pick(uv, b),
         to = hit ? asVec(hit.p) : asVec(this.view.plane(uv, 0));
@@ -164,9 +180,11 @@ export class DepthYard {
       to = this.aim.to;
     return { from, to, ...launchVelocity(from, to) };
   }
-  release(time, paused) {
+  release(time, paused, releaseAt = time) {
     let v = null;
-    if (!paused && this.aim) v = this.trajectory().velocity;
+    if (!paused && this.grip?.motion)
+      v = asVec(this.grip.motion.velocity(releaseAt));
+    else if (!paused && this.aim) v = this.trajectory().velocity;
     else if (
       !paused &&
       this.grip &&

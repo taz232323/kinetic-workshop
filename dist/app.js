@@ -54,7 +54,9 @@ let editTool = null,
 const world = new Sandbox(normalWidth(), effect);
 let yard,
   inDepth = false,
-  handPalm = null;
+  handPalm = null,
+  palmLaser = null,
+  laserSampleTime = 0;
 const depthScene = {
   title: "Long Yard",
   menu: "Long yard · 3D",
@@ -82,6 +84,7 @@ function begin(p, t, hand = false) {
 }
 function modeControls() {
   $("depthModes").hidden = !inDepth;
+  $("throwMode").textContent = camera ? "Throw" : "Aim throw";
   if (inDepth) {
     for (const [id, mode] of [
       ["throwMode", "throw"],
@@ -93,10 +96,10 @@ function modeControls() {
     $("inputHint").textContent =
       yard.sim.mode === "throw"
         ? camera
-          ? "Pinch a piece, point down the yard, then open to throw."
+          ? "Pinch a ball, push toward the camera, then open to throw. Hold an open palm for the floor laser."
           : "Drag a piece toward a target, then release to throw."
         : camera
-          ? "Pinch to move. Push your hand toward the camera to reach deeper."
+          ? "Pinch to lift. Push and release a ball to throw. Show your palm for the floor laser."
           : "Drag to lift. Scroll while holding to move deeper or closer.";
   else
     $("inputHint").innerHTML = camera
@@ -224,6 +227,7 @@ function sync() {
 for (const [key, s] of Object.entries({ depth: depthScene, ...scenes }))
   $("scene").add(new Option(s.menu, key));
 function cancelHold() {
+  palmLaser = null;
   yard?.cancel();
   world.release();
   holdOwner = null;
@@ -365,9 +369,9 @@ for (const [k, part] of Object.entries(catalog)) {
   $("parts").append(b);
 }
 let throwSamples = [];
-function releaseThrow(now) {
+function releaseThrow(now, releaseAt = now) {
   if (inDepth) {
-    yard.release(now, paused);
+    yard.release(now, paused, releaseAt);
     return;
   }
   const recent = throwSamples.filter((s) => now - s.t < 105);
@@ -492,6 +496,7 @@ canvas.onpointerleave = () => {
 $("scene").onchange = (e) => startScene(e.target.value);
 $("pause").onclick = () => {
   paused = !paused;
+  yard?.grip?.motion?.reset();
   sync();
 };
 $("slow").onclick = () => {
@@ -582,6 +587,11 @@ $("help").onclick = () => {
     row(
       "3D yard",
       "In Aim throw, hold a piece and point at its destination. The dotted arc shows its flight. Release to launch. In Grab, drag to lift. Scroll while holding a piece, or push a pinched hand toward the webcam, to move it deeper. Place parts on the floor or on other parts.",
+    );
+  if (inDepth)
+    row(
+      "Ball throw & laser",
+      "Pinch a ball, push your hand toward the webcam, then open your fingers while moving. A faster push sends it farther. Face your open palm toward the webcam with four fingers extended and move it to guide the red spot on the floor.",
     );
   row("Grab", "Drag a piece and release it while moving to throw.");
   row("Flick", "Start a swipe in empty space and sweep through a piece.");
@@ -701,6 +711,7 @@ function handLost() {
   }
   pinched = false;
   handVisible = false;
+  palmLaser = null;
   if (camera) handStatus("Looking for hand");
 }
 function handStatus(message) {
@@ -736,11 +747,20 @@ $("camera").onclick = async () => {
           return;
         }
         if (g.relocated) handLost();
-        handPalm = g.palm;
+        handPalm = g.motionPalm || g.palm;
         const first = !handVisible;
         handVisible = true;
         const p = mapHand(g, g.aspect, playBounds(), reachModes[reachMode]);
+        const wasLaser = Boolean(palmLaser);
+        palmLaser =
+          inDepth && !selection && !editTool && g.laser
+            ? uv(
+                mapHand(g.laser, g.aspect, playBounds(), reachModes[reachMode]),
+              )
+            : null;
+        laserSampleTime = performance.now();
         if (g.resumed || first) {
+          if (inDepth && g.trackingGap) yard.grip?.motion?.reset();
           last = null;
           throwSamples = [];
           if (first) pinched = g.pinched;
@@ -750,21 +770,31 @@ $("camera").onclick = async () => {
           throwSamples = [];
           if (!place(p) && begin(p, now, true)) holdOwner = "hand";
         } else if (!g.pinched && pinched) {
-          releaseThrow(now);
+          releaseThrow(now, g.releaseAt ?? now);
           holdOwner = null;
           if (inDepth) yard.cooldown = now + 180;
           else world.cooldown = now + 180;
           last = null;
         }
-        track(p, now, g.canFlick && !first);
+        track(
+          p,
+          now,
+          g.canFlick &&
+            !first &&
+            !(inDepth && (g.openPalmCandidate || wasLaser)),
+        );
         handStatus(
           !g.ready
             ? "Open hand to aim"
-            : holdOwner === "hand"
-              ? "Holding piece"
-              : g.pinched
-                ? "Claw closed"
-                : "Tracking hand",
+            : palmLaser
+              ? "Palm laser"
+              : holdOwner === "hand"
+                ? inDepth && yard.grip?.motion
+                  ? "Ball in hand"
+                  : "Holding piece"
+                : g.pinched
+                  ? "Claw closed"
+                  : "Tracking hand",
         );
         pinched = g.pinched;
       },
@@ -885,8 +915,17 @@ function frame(now) {
       view.right - view.left + 2,
       view.bottom - view.top + 2,
     );
-    yard.view.draw(yard.sim, yard.trajectory());
-    if (pointer && showClaw) {
+    const laser =
+      camera &&
+      handVisible &&
+      pointerId === null &&
+      !held() &&
+      !modal.open &&
+      performance.now() - laserSampleTime < 160
+        ? palmLaser
+        : null;
+    yard.view.draw(yard.sim, yard.trajectory(), laser);
+    if (pointer && showClaw && !laser) {
       ctx.save();
       ctx.translate(pointer.x, pointer.y);
       ctx.scale(1 / scale, 1 / scale);

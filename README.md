@@ -10,6 +10,8 @@ From this directory, run `python3 -m http.server 8129 --bind 127.0.0.1 --directo
 
 The opening scene is a 20-metre 3D yard. Hold a part in **Aim throw**, point at a destination, and release. The dotted arc previews the shot. In **Grab**, lift by dragging or pinching. Scroll while holding with a mouse, or move a pinched hand toward or away from the webcam, to change depth. Select a part from the bin to place it on the floor or stack it on a piece.
 
+With hand tracking, pinch a ball, push toward the webcam, and open your fingers during the push. Release speed controls the throw. Show an open palm toward the webcam and move it to guide a red laser spot over the ground.
+
 The yard uses metres and a fixed 120 Hz physics step. In `dist/yard-physics.js`, positive Y points up and negative Z leads toward the far fence. Add parts and starting arrangements there. Their models, lighting, picking and camera framing live in `dist/yard-view.js`. The `DepthYard` controller shares the same hand tracking and build controls as the side-view scenes. The scene field in each saved build selects the matching simulation when loaded.
 
 ## Extend the game

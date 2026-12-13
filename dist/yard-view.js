@@ -354,6 +354,48 @@ export class YardView {
     );
     this.landing.rotation.x = Math.PI / 2;
     this.landing.castShadow = false;
+    this.palmLaser = new T.Group();
+    const glow = document.createElement("canvas");
+    glow.width = glow.height = 96;
+    const c = glow.getContext("2d"),
+      grad = c.createRadialGradient(48, 48, 0, 48, 48, 47);
+    for (const [r, col] of [
+      [0, "#ffffff"],
+      [0.09, "#fffbdf"],
+      [0.18, "#ff5545"],
+      [0.38, "#ff3025db"],
+      [0.66, "#ff251934"],
+      [1, "#ff251900"],
+    ])
+      grad.addColorStop(r, col);
+    c.fillStyle = grad;
+    c.fillRect(0, 0, 96, 96);
+    const texture = new T.CanvasTexture(glow);
+    texture.colorSpace = T.SRGBColorSpace;
+    const spot = new T.Mesh(
+      new T.PlaneGeometry(1.18, 1.18),
+      new T.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    spot.rotation.x = -Math.PI / 2;
+    this.laserRay = new T.Line(
+      new T.BufferGeometry().setFromPoints([new T.Vector3(), new T.Vector3()]),
+      new T.LineBasicMaterial({
+        color: 0xff3428,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    this.laserRay.frustumCulled = false;
+    this.palmLaser.add(spot, this.laserRay);
+    this.palmLaser.visible = false;
+    this.scene.add(this.palmLaser);
   }
   resize(w, h) {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
@@ -455,7 +497,15 @@ export class YardView {
     const v = new T.Vector3(p.x, p.y, p.z).project(this.camera);
     return { x: (v.x + 1) / 2, y: (1 - v.y) / 2 };
   }
-  draw(s, aim) {
+  draw(s, aim, laser = null) {
+    this.palmLaser.visible = Boolean(laser);
+    if (laser) {
+      const floor = this.plane(laser, 0.025);
+      this.palmLaser.position.copy(floor);
+      const line = this.laserRay.geometry.attributes.position;
+      line.setXYZ(0, -floor.x * 0.55, 1.7, 8.2 - floor.z);
+      line.needsUpdate = true;
+    }
     this.prepare(s);
     this.marker.visible = !!s.target && !s.won;
     if (s.target) {
