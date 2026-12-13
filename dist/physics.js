@@ -1,3 +1,4 @@
+import { CraterRecovery, liftFrozen } from "./crater-recovery.js";
 import { arrowTypes, ageBursts, craterDepth } from "./arrow-types.js";
 import { expose } from "./thermal.js";
 const { Engine, Bodies, Body, Composite, Constraint, Query, Vector, Events } =
@@ -171,6 +172,7 @@ export class Sandbox {
     this.bursts = [];
     this.shotHits = new Set();
     this.profile = null;
+    this.recovery = new CraterRecovery();
     this.won = false;
     this.armed = false;
     this.tipped = new Set();
@@ -186,7 +188,8 @@ export class Sandbox {
       b.friction = 0.85;
     }
     Composite.add(this.engine.world, walls);
-    this.floorBodies = [walls[0]];
+    this.flatFloor = walls[0];
+    this.floorBodies = [this.flatFloor];
   }
   reset(key) {
     this.clear();
@@ -467,6 +470,11 @@ export class Sandbox {
   }
   rebuildFloor() {
     for (const b of this.floorBodies) Composite.remove(this.engine.world, b);
+    if (!this.profile) {
+      Composite.add(this.engine.world, this.flatFloor);
+      this.floorBodies = [this.flatFloor];
+      return;
+    }
     this.floorBodies = [];
     for (let i = 0; i < this.profile.length; ) {
       const depth = this.profile[i];
@@ -491,12 +499,13 @@ export class Sandbox {
     this.remove(b);
     if (quake) {
       this.profile ||= Array(Math.ceil(this.width / 10)).fill(0);
-      this.profile = this.profile.map((h, i) =>
-        Math.min(
-          48,
-          h + Math.round(craterDepth(Math.abs(i * 10 + 5 - p.x), 77, 35)),
-        ),
-      );
+      this.profile.forEach((depth, i) => {
+        const cut = Math.round(craterDepth(Math.abs(i * 10 + 5 - p.x), 77, 35));
+        if (cut > 0) {
+          this.profile[i] = Math.min(48, depth + cut);
+          this.recovery.disturb(i, this.profile[i]);
+        }
+      });
       this.rebuildFloor();
     }
     this.bursts.push({ type, ...p, radius, age: 0 });
@@ -545,6 +554,20 @@ export class Sandbox {
     return true;
   }
   step(hit = null) {
+    if (
+      this.recovery.advance((i, depth) => {
+        this.profile[i] = depth;
+      })
+    ) {
+      if (!this.recovery.cells.size) this.profile = null;
+      this.rebuildFloor();
+      liftFrozen(
+        this.bodies,
+        (b) => b.plugin.art.group,
+        (b) => b.bounds.max.y - this.surfaceY(b.position.x),
+        (b, dy) => Body.translate(b, { x: 0, y: -dy }),
+      );
+    }
     let spent;
     const group = hit?.plugin.art.group;
     for (const b of this.bodies) {
@@ -589,7 +612,9 @@ export class Sandbox {
       gantry: this.gantry,
       laserMode: this.laserMode,
       arrowType: this.arrowType,
-      ...(this.profile ? { profile: [...this.profile] } : {}),
+      ...(this.profile
+        ? { profile: [...this.profile], recovery: this.recovery.snapshot() }
+        : {}),
       won: this.won,
       armed: this.armed,
       tipped: bs
@@ -631,6 +656,7 @@ export class Sandbox {
       : "foam";
     if (data.profile) {
       this.profile = [...data.profile];
+      this.recovery.restore(data.recovery, this.profile);
       this.rebuildFloor();
     }
     this.laserMode = data.laserMode === "burn" ? "burn" : "freeze";

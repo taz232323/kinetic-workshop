@@ -42,7 +42,7 @@ test("a charged Blast hits once, knocks a nearby crate aside and clears clustere
   assert.ok(s.parts.at(-1).position.distanceTo(before) > 0.4);
   assert.equal(s.terrain, null);
 });
-test("a shockwave excavates a persistent 3D collision surface", () => {
+test("a shockwave excavates a 3D collision surface that survives save and load", () => {
   const s = new DepthWorld();
   s.shootArrow(new Vec3(0, 0, -4), 1, "quake");
   step(s, 170);
@@ -114,4 +114,140 @@ test("a robot falling into a crater counts as stopped, and three cleared waves w
   }
   assert.equal(s.battle.stopped, 15);
   assert.equal(s.won, true);
+});
+
+test("separate craters recover locally and an overlapping strike refreshes only the disturbed ground", () => {
+  const s = new DepthWorld();
+  s.crater(-3, 0);
+  s.crater(3, 0);
+  step(s, 960);
+  assert.equal(s.terrain[6][16], -1.85);
+  step(s, 180);
+  assert.ok(Math.abs(s.terrain[6][16] + 0.925) < 1e-6);
+  s.crater(3, 0);
+  const copy = new DepthWorld();
+  copy.restore(save(s));
+  for (const yard of [s, copy]) {
+    step(yard, 180);
+    assert.equal(yard.terrain[6][16], 0);
+    assert.equal(yard.terrain[18][16], -2.4);
+    step(yard, 1140);
+    assert.equal(yard.terrain, null);
+    assert.equal(yard.ground, yard.flatGround);
+    assert.equal(
+      yard.world.bodies.filter((b) => b === yard.flatGround).length,
+      1,
+    );
+  }
+});
+
+test("loose and frozen pieces rise safely with recovering ground in both engines", () => {
+  for (const frozen of [false, true]) {
+    const s = new DepthWorld();
+    s.crater(0, 0);
+    const ball = s.add("ball", [0, 0.7, 0]);
+    step(s, 950);
+    assert.ok(ball.position.y < -1);
+    for (let i = 0; i < 500; i++) s.step(frozen ? ball : null);
+    assert.equal(s.terrain, null);
+    assert.ok(Math.abs(ball.position.y - 0.48) < 0.03);
+    const side = new Sandbox(1000, () => {});
+    side.reset("empty");
+    side.shootArrow({ x: 580, y: 320 }, 1, "quake");
+    step(side, 170);
+    const x = side.profile.indexOf(Math.max(...side.profile)) * 10 + 5;
+    const b = side.part("ball", x, 220);
+    step(side, 680);
+    assert.ok(b.position.y > floorY);
+    for (let i = 0; i < 670; i++) side.step(frozen ? b : null);
+    assert.equal(side.profile, null);
+    assert.deepEqual(side.floorBodies, [side.flatFloor]);
+    assert.ok(Math.abs(b.position.y - (floorY - 23)) < 1);
+  }
+});
+test("old crater saves start recovering and current saves retain partially filled side-view pits", () => {
+  const side = new Sandbox(1000, () => {});
+  side.reset("empty");
+  side.shootArrow({ x: 580, y: 320 }, 1, "quake");
+  step(side, 150);
+  const old = save(side);
+  delete old.recovery;
+  side.restore(old);
+  step(side, 1080);
+  const midway = save(side);
+  assert.ok(Math.max(...midway.profile) < 30);
+  side.restore(midway);
+  assert.deepEqual(save(side), midway);
+  step(side, 240);
+  assert.equal(side.profile, null);
+  const yard = new DepthWorld();
+  yard.crater(0, 0);
+  const legacy = save(yard);
+  delete legacy.recovery;
+  yard.restore(legacy);
+  step(yard, 1320);
+  assert.equal(yard.terrain, null);
+});
+test("wave one fields three robot types with different ground speed and armor", () => {
+  const s = new DepthWorld();
+  s.resetBattle();
+  s.startWave();
+  step(s, 1040);
+  const bots = s.parts.filter((b) => b.kind === "runner"),
+    bot = (t) => bots.find((b) => b.variant === t);
+  assert.ok(bot("scout").velocity.z > bot("striker").velocity.z * 1.4);
+  assert.ok(bot("striker").velocity.z > bot("bulwark").velocity.z * 1.35);
+  for (const [type, hp] of [
+    ["scout", 1],
+    ["striker", 2],
+    ["bulwark", 4],
+  ]) {
+    const b = bot(type);
+    assert.equal(b.health, hp);
+    for (let i = 1; i <= hp; i++) {
+      s.resolveShot(
+        { arrowType: "foam" },
+        { body: b, point: b.position.clone() },
+      );
+      assert.equal(b.health, hp - i);
+      assert.equal(s.parts.includes(b), i < hp);
+    }
+  }
+  assert.equal(s.battle.stopped, 3);
+});
+test("a Bulwark survives one Blast and its last armor point persists until a Foam arrow hits", () => {
+  const s = new DepthWorld();
+  s.resetBattle();
+  const heavy = s.piece("runner", [0, 1, -4], 0, "bulwark");
+  s.shootArrow(heavy.position, 1, "blast");
+  step(s, 150);
+  assert.equal(heavy.health, 1);
+  assert.ok(s.parts.includes(heavy));
+  s.restore(save(s));
+  const survivor = s.parts.find((p) => p.kind === "runner");
+  assert.equal(survivor.variant, "bulwark");
+  assert.equal(survivor.health, 1);
+  s.resolveShot(
+    { arrowType: "foam" },
+    { body: survivor, point: survivor.position.clone() },
+  );
+  assert.equal(s.battle.stopped, 1);
+});
+
+test("a Bulwark breach does double damage and an overrun gate stops at zero", () => {
+  for (const [variant, initial, after] of [
+    ["scout", 3, 2],
+    ["striker", 3, 2],
+    ["bulwark", 3, 1],
+    ["bulwark", 1, 0],
+  ]) {
+    const s = new DepthWorld();
+    s.resetBattle();
+    s.startWave();
+    s.battle.gate = initial;
+    s.piece("runner", [0, 1, 6.1], 0, variant);
+    s.step();
+    assert.equal(s.battle.gate, after);
+    assert.equal(s.battle.phase, after ? "active" : "lost");
+  }
 });

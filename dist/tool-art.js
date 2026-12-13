@@ -78,7 +78,7 @@ export function paintBow(
   ctx.restore();
   paintSight(ctx, aim, scale, charge, ready);
 }
-export function paintSight(ctx, aim, scale, charge, ready) {
+export function paintSight(ctx, aim, scale, charge, ready, label = "") {
   ctx.save();
   ctx.translate(aim.x, aim.y);
   ctx.scale(1 / scale, 1 / scale);
@@ -94,6 +94,18 @@ export function paintSight(ctx, aim, scale, charge, ready) {
   ctx.stroke();
   ctx.fillStyle = ready ? "#0d786c" : "#614f39";
   ctx.fillRect(-1.4, -1.4, 2.8, 2.8);
+  if (label) {
+    ctx.font = "700 12px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const width = ctx.measureText(label).width + 14;
+    ctx.fillStyle = "#233b36";
+    ctx.beginPath();
+    ctx.roundRect(-width / 2, -36, width, 18, 4);
+    ctx.fill();
+    ctx.fillStyle = "#fff8dc";
+    ctx.fillText(label, 0, -27);
+  }
   ctx.restore();
 }
 export function paintSideLaser(ctx, p, view, mode, time) {

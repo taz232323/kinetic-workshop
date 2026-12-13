@@ -8,7 +8,7 @@ From this directory, run `python3 -m http.server 8129 --bind 127.0.0.1 --directo
 
 ## Battle Yard
 
-The opening map is a three-wave defense game. Select **Start wave 1** and stop the walking robots before three reach the mint gate. Start the next wave when ready. In Bow mode, hold the mouse or touch the yard, aim while drawing, then release. Hand tracking and the B key also work. The gate, waves, robots, and crater geometry are included in saved builds.
+The opening map is a three-wave defense game. Select **Start wave 1** and defend the mint gate. It has three points. Scouts and Strikers cost one on breach, and Bulwarks cost two. Start the next wave when ready. In Bow mode, hold the mouse or touch the yard, aim while drawing, then release. Hand tracking and the B key also work. Each wave mixes fast teal Scouts (1 Foam hit), orange Strikers (2), and slow purple Bulwarks (4). Lit chest segments show remaining health, and the bow sight identifies the robot under your aim. A direct Shockwave deals 2 damage and Blast deals 3 within its radius. Falling into a crater stops any robot. Saved builds include the wave, robot health, and crater recovery timers.
 
 ## Long Yard
 
@@ -24,7 +24,7 @@ Choose **Freeze** or **Burn**, then face an open palm toward the webcam. Freeze 
 
 For the bow, raise your index finger and pinky with the middle and ring fingers folded. Move your index fingertip to aim. When the sight turns green, curl just your pinky to release one arrow. A longer draw gives the arrow more speed. Opening your whole hand or losing tracking cancels the draw. With the mouse, aim and hold **B**, then release. Arrows collide with pieces and can trigger marked targets in both physics engines.
 
-The quiver works in every map. Foam fires quickly. Blast requires 1.5 seconds of draw and scatters nearby pieces on impact. Shockwave requires 2.2 seconds, pushes a larger area and excavates the collision surface. Release when the sight turns green. Keys 1, 2, and 3 switch arrow types. The charge timings live in `dist/arrow-types.js`, and `dist/battle.js` controls waves and runners.
+The quiver works in every map. Foam fires quickly. Blast requires 1.5 seconds of draw and scatters nearby pieces on impact. Shockwave requires 2.2 seconds, pushes a larger area and excavates the collision surface. Disturbed ground stays open for 8 simulation seconds, then rises back to its original level over 3 seconds. A fresh impact restarts recovery only where it hits. Release when the sight turns green. Keys 1, 2, and 3 switch arrow types. The charge timings live in `dist/arrow-types.js`, and `dist/battle.js` controls waves and runners.
 
 ## Extend the game
 

@@ -1,3 +1,4 @@
+import { runnerTypes } from "./battle.js";
 import { arrowTypes, drawState } from "./arrow-types.js";
 import { paintBow, paintSideLaser, paintSight } from "./tool-art.js";
 import { Vec3 } from "./vendor/cannon-es.js";
@@ -751,12 +752,12 @@ $("help").onclick = () => {
     );
   row(
     "Quiver",
-    "Foam is quick. Blast needs 1.5 seconds and scatters nearby pieces on impact. Shockwave needs 2.2 seconds, pushes a wider area and opens a crater. Release after the sight turns green. Use 1, 2 or 3 to switch arrows.",
+    "Foam is quick. Blast needs 1.5 seconds and scatters nearby pieces on impact. Shockwave needs 2.2 seconds, pushes a wider area and opens a crater. The ground starts filling after 8 seconds and closes over the next 3. Release after the sight turns green. Use 1, 2 or 3 to switch arrows.",
   );
   if (inDepth && yard.sim.battle)
     row(
       "Battle Yard",
-      "Start a wave and defend the mint gate from advancing robots. Three breaches end the round. Clear three waves to win. Freeze, burn, or shoot moving robots, or open a pit in their path.",
+      "Start a wave and defend the mint gate from advancing robots. The gate has three points. A Bulwark breach costs two points and other breaches cost one. Clear three waves to win. Teal Scouts are fast and take one Foam hit. Orange Strikers take two. Purple Bulwarks are slow and take four. Lit chest segments show remaining health. Craters can stop any type.",
     );
   const bowGuide = row(
     "Bow · index + pinky",
@@ -1190,7 +1191,7 @@ function frame(now) {
       view.right - view.left + 2,
       view.bottom - view.top + 2,
     );
-    yard.view.draw(
+    const aimed = yard.view.draw(
       yard.sim,
       yard.trajectory(),
       contact,
@@ -1211,7 +1212,13 @@ function frame(now) {
       );
       ctx.restore();
     }
-    if (bow) paintSight(ctx, bow.point, scale, bow.charge, bow.ready);
+    if (bow) {
+      const type = aimed?.kind === "runner" ? runnerTypes[aimed.variant] : null;
+      const label = type
+        ? type.name + " · " + aimed.health + "/" + type.health
+        : "";
+      paintSight(ctx, bow.point, scale, bow.charge, bow.ready, label);
+    }
     requestAnimationFrame(frame);
     return;
   }

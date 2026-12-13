@@ -1,3 +1,4 @@
+import { runnerTypes } from "./battle.js";
 import { arrowTypes } from "./arrow-types.js";
 import * as T from "./vendor/three.module.min.js";
 import { PalmEffects } from "./palm-effects.js";
@@ -228,7 +229,9 @@ function partModel(b) {
       fin.rotation.z = angle;
     }
   } else if (k === "runner") {
-    const enamel = 0xdb6845,
+    const type = runnerTypes[b.variant];
+    p.scale.setScalar(type.scale);
+    const enamel = type.color,
       shell = 0x334849,
       mint = 0x69f7cf;
     box(p, 0.76, 0.49, 0.57, enamel, 0, 0.02, 0);
@@ -238,8 +241,38 @@ function partModel(b) {
       box(p, 0.125, 0.055, 0.045, mint, side * 0.13, 0.49, 0.295);
       box(p, 0.17, 0.32, 0.26, shell, side * 0.42, 0.015, 0);
     }
-    box(p, 0.34, 0.1, 0.04, shell, 0, 0.07, 0.3);
-    box(p, 0.23, 0.033, 0.045, mint, 0, 0.07, 0.325);
+    if (b.variant === "scout") {
+      const antenna = box(p, 0.047, 0.24, 0.055, shell, 0.19, 0.7, 0);
+      antenna.rotation.z = -0.2;
+      box(p, 0.085, 0.085, 0.085, enamel, 0.215, 0.82, 0);
+    } else if (b.variant === "bulwark") {
+      for (const x of [-0.37, 0.37])
+        box(p, 0.29, 0.25, 0.51, enamel, x, 0.24, 0);
+      box(p, 0.67, 0.11, 0.55, enamel, 0, 0.62, 0.015);
+    }
+    // Armor lights sit across the upper chest, tilted toward the yard camera.
+    const badge = new T.Group();
+    badge.position.set(0, 0.15, 0.32);
+    badge.rotation.x = -0.38;
+    p.add(badge);
+    const count = type.health,
+      pitch = 0.155;
+    box(badge, count * pitch + 0.065, 0.135, 0.06, shell);
+    p.userData.armor = [];
+    for (let i = 0; i < count; i++) {
+      p.userData.armor.push(
+        box(
+          badge,
+          0.118,
+          0.076,
+          0.032,
+          0xffed9c,
+          (i - (count - 1) / 2) * pitch,
+          0,
+          0.041,
+        ),
+      );
+    }
     const legs = [];
     for (const side of [-1, 1]) {
       const leg = new T.Group();
@@ -691,6 +724,8 @@ export class YardView {
         });
         m.userData.stage = stage;
       }
+      if (m.userData.armor)
+        m.userData.armor.forEach((light, i) => (light.visible = i < b.health));
       if (m.userData.legs)
         m.userData.legs.forEach(
           (leg, i) =>
@@ -860,7 +895,12 @@ export class YardView {
     }
   }
   draw(s, aim, contact = null, dt = 0, draw = null) {
-    this.bow.draw(draw, draw && s.bowOrigin(), draw && this.bowTarget(draw.uv));
+    const aimed = draw && this.pick(draw.uv);
+    this.bow.draw(
+      draw,
+      draw && s.bowOrigin(),
+      draw && (aimed?.p || this.groundPoint(draw.uv)),
+    );
     this.drawBursts(s.bursts);
     this.effects.draw(contact, this.beamOrigin, s.laserMode, dt);
     this.prepare(s);
@@ -897,6 +937,7 @@ export class YardView {
       this.landing.position.y += 0.02;
     }
     this.renderer.render(this.scene, this.camera);
+    return aimed?.body;
   }
 }
 function halfTop(b) {
