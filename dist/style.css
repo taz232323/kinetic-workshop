@@ -712,7 +712,7 @@ dialog p {
     bottom: 6px;
     right: 6px;
   }
-  .depth-yard #toast {
+  .arena #toast {
     bottom: 50px;
     width: max-content;
     max-width: 90%;
@@ -723,4 +723,11 @@ dialog p {
   #laserModes button {
     padding: 3px 6px;
   }
+}
+
+.bow-poses {
+  display: block;
+  margin-top: 6px;
+  font-size: 22px;
+  white-space: nowrap;
 }

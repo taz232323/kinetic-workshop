@@ -1,3 +1,5 @@
+import { paintBow, paintSideLaser, paintSight } from "./tool-art.js";
+import { Vec3 } from "./vendor/cannon-es.js";
 import { Sandbox, scenes, catalog, floorY } from "./physics.js";
 import { thumbnail, renderWorld, paintGrabber } from "./art.js";
 import { startHands, mapHand } from "./hands.js";
@@ -47,6 +49,7 @@ let editTool = null,
   jaw = 0,
   toastId,
   fx = [],
+  floorMarks = [],
   savedScene = null,
   sound = false,
   audio,
@@ -60,7 +63,34 @@ let yard,
   handPalm = null,
   keyboardLaser = false,
   palmLaser = null,
-  laserSampleTime = 0;
+  laserSampleTime = 0,
+  bowAim = null,
+  bowKeyStart = null;
+function simulation() {
+  return inDepth ? yard.sim : world;
+}
+function canUseTool() {
+  return (
+    pointerId === null &&
+    !held() &&
+    !modal.open &&
+    !paused &&
+    !selection &&
+    !editTool
+  );
+}
+function fireBow(draw) {
+  if (!draw || !canUseTool()) return;
+  let destination = draw.point;
+  if (inDepth) {
+    const point = yard.view.bowTarget(uv(destination));
+    destination = new Vec3(point.x, point.y, point.z);
+  }
+  if (!simulation().shootArrow(destination, draw.charge))
+    toast("Parts limit reached");
+  else if (sound) effect("bow", draw.point, 3);
+}
+
 const depthScene = {
   title: "Long Yard",
   menu: "Long yard · 3D",
@@ -88,13 +118,12 @@ function begin(p, t, hand = false) {
 }
 function modeControls() {
   $("depthModes").hidden = !inDepth;
-  $("laserModes").hidden = !inDepth;
-  if (inDepth)
-    for (const mode of ["freeze", "burn"])
-      $(mode + "Mode").setAttribute(
-        "aria-pressed",
-        yard.sim.laserMode === mode,
-      );
+  $("laserModes").hidden = false;
+  for (const mode of ["freeze", "burn"])
+    $(mode + "Mode").setAttribute(
+      "aria-pressed",
+      simulation().laserMode === mode,
+    );
   $("throwMode").textContent = camera ? "Throw" : "Aim throw";
   if (inDepth) {
     for (const [id, mode] of [
@@ -113,9 +142,12 @@ function modeControls() {
           ? "Pinch to lift. Push and release a ball to throw. Open your palm to use the selected laser."
           : "Drag to lift. Scroll to change depth. Hold F to use the laser.";
   else
-    $("inputHint").innerHTML = camera
-      ? "<b>PINCH</b> to grab <i></i><b>OPEN</b> to release <i></i><b>FLICK</b> to push"
-      : "<b>DRAG</b> to grab <i></i><b>RELEASE</b> to throw <i></i><b>SWIPE</b> to flick";
+    $("inputHint").textContent = camera
+      ? "Pinch to grab. Flick to push. Show an open palm for the laser."
+      : "Drag to grab. Swipe to flick. Hold F for the laser.";
+  $("inputHint").textContent += camera
+    ? " Bow 🤘: raise index + pinky, aim, then curl your pinky."
+    : " Hold B to draw the bow. Release to shoot.";
 }
 for (const [id, mode] of [
   ["throwMode", "throw"],
@@ -128,7 +160,7 @@ for (const [id, mode] of [
   };
 for (const mode of ["freeze", "burn"])
   $(mode + "Mode").onclick = () => {
-    yard.sim.laserMode = mode;
+    simulation().laserMode = mode;
     modeControls();
     toast(
       mode === "freeze"
@@ -251,6 +283,7 @@ for (const [key, s] of Object.entries({ depth: depthScene, ...scenes }))
 function cancelHold() {
   palmLaser = null;
   keyboardLaser = false;
+  bowAim = bowKeyStart = null;
   yard?.cancel();
   world.release();
   holdOwner = null;
@@ -260,6 +293,7 @@ function cancelHold() {
 }
 function select(k) {
   editTool = null;
+  bowAim = bowKeyStart = null;
   selection = k;
   angle = 0;
   document.querySelectorAll(".part").forEach((b) => {
@@ -275,9 +309,11 @@ function select(k) {
     );
 }
 function startScene(key, snapshot = null, name = "") {
+  const previousMode = simulation()?.laserMode || "freeze";
   cancelHold();
   select(null);
   fx = [];
+  floorMarks = [];
   activeName = name;
   savedScene = snapshot;
   paused = Boolean(snapshot?.paused);
@@ -303,6 +339,7 @@ function startScene(key, snapshot = null, name = "") {
     if (snapshot) world.restore(snapshot);
     else world.reset(key);
   }
+  if (!snapshot) simulation().laserMode = previousMode;
   $("yard3d").hidden = !inDepth;
   canvas.closest(".arena").classList.toggle("depth-yard", inDepth);
   modeControls();
@@ -339,20 +376,7 @@ function place(p) {
       toast("Rotated 15°");
     }
     if (editTool === "remove") {
-      const group = b.plugin.art.group;
-      const remove = group
-        ? world.bodies.filter((item) => item.plugin.art.group === group)
-        : [b];
-      for (const link of Matter.Composite.allConstraints(world.engine.world)) {
-        if (remove.includes(link.bodyA) || remove.includes(link.bodyB)) {
-          Matter.Composite.remove(world.engine.world, link);
-          if (link === world.tether) world.tether = null;
-        }
-      }
-      for (const item of remove) {
-        if (item === world.marked) world.marked = null;
-        Matter.Composite.remove(world.engine.world, item);
-      }
+      world.remove(b);
       toast("Part removed");
     }
     editTool = null;
@@ -514,11 +538,20 @@ canvas.onpointerup =
   canvas.onlostpointercapture =
     pointerUp;
 canvas.onpointerleave = () => {
-  if (pointerId === null && !handVisible) pointer = null;
+  if (pointerId === null && !handVisible) {
+    pointer = null;
+    bowAim = bowKeyStart = null;
+    keyboardLaser = false;
+  }
 };
-$("scene").onchange = (e) => startScene(e.target.value);
+$("scene").onchange = (e) => {
+  startScene(e.target.value);
+  canvas.focus({ preventScroll: true });
+};
 $("pause").onclick = () => {
   paused = !paused;
+  bowAim = bowKeyStart = null;
+  keyboardLaser = false;
   yard?.grip?.motion?.reset();
   sync();
 };
@@ -603,6 +636,7 @@ function row(label, info) {
   p.textContent = info;
   box.append(text, p);
   body.append(box);
+  return box;
 }
 $("help").onclick = () => {
   panel("Workshop controls");
@@ -613,9 +647,22 @@ $("help").onclick = () => {
     );
   if (inDepth)
     row(
-      "Ball throw & laser",
-      "Pinch a ball, push your hand toward the webcam, then open your fingers while moving. A faster push sends it farther. Show your palm or aim the mouse and hold F. Freeze stops a piece for four seconds. Burn melts frost, then chars and clears the piece if you keep aiming at it.",
+      "Ball throw",
+      "Pinch a ball, push your hand toward the webcam, then open your fingers while moving. A faster push sends it farther.",
     );
+  const bowGuide = row(
+    "Bow · index + pinky",
+    "Hold up your index finger and pinky, with your middle and ring fingers curled. Move the sight over a piece. Once the sight turns green, curl just your pinky to shoot one foam arrow. Hold the sign longer for more power. Relax your hand to cancel. You can also aim with the mouse, hold B, then release B.",
+  );
+  const poses = document.createElement("span");
+  poses.className = "bow-poses";
+  poses.setAttribute("aria-hidden", "true");
+  poses.textContent = "🤘　☝️";
+  bowGuide.querySelector("strong").append(poses);
+  row(
+    "Palm laser",
+    "Choose Freeze or Burn in any map. Face an open palm toward the webcam, or aim with your mouse and hold F. Freeze holds a piece for four seconds. Burn thaws it and then burns through it.",
+  );
   row("Grab", "Drag a piece and release it while moving to throw.");
   row("Flick", "Start a swipe in empty space and sweep through a piece.");
   row(
@@ -734,6 +781,7 @@ function handLost() {
   }
   pinched = false;
   handVisible = false;
+  bowAim = null;
   palmLaser = null;
   if (camera) handStatus("Looking for hand");
 }
@@ -742,6 +790,8 @@ function handStatus(message) {
   if (el.textContent !== message) el.textContent = message;
 }
 function cameraState(on) {
+  bowAim = bowKeyStart = null;
+  keyboardLaser = false;
   camera = on;
   $("handStatus").hidden = !on;
   handStatus(on ? "Looking for hand" : "");
@@ -775,11 +825,32 @@ $("camera").onclick = async () => {
         handVisible = true;
         const p = mapHand(g, g.aspect, playBounds(), reachModes[reachMode]);
         const wasLaser = Boolean(palmLaser);
+        const wasBow = Boolean(bowAim);
+        const bow = g.bow;
+        if (bow && canUseTool()) {
+          palmLaser = null;
+          pointer = p;
+          last = null;
+          laserSampleTime = performance.now();
+          if (bow.fire) {
+            if (bowAim) fireBow(bowAim);
+            bowAim = null;
+            handStatus("Arrow released");
+          } else if (!bow.settling) {
+            if (!bow.releasing)
+              bowAim = {
+                point: { ...p },
+                charge: bow.charge,
+                ready: bow.ready,
+              };
+            handStatus(bow.ready ? "Bow ready · curl pinky" : "Drawing bow");
+          }
+          return;
+        }
+        bowAim = null;
         palmLaser =
-          inDepth && !selection && !editTool && g.laser
-            ? uv(
-                mapHand(g.laser, g.aspect, playBounds(), reachModes[reachMode]),
-              )
+          !selection && !editTool && g.laser
+            ? mapHand(g.laser, g.aspect, playBounds(), reachModes[reachMode])
             : null;
         laserSampleTime = performance.now();
         if (g.resumed || first) {
@@ -804,7 +875,7 @@ $("camera").onclick = async () => {
           now,
           g.canFlick &&
             !first &&
-            !(inDepth && (g.openPalmCandidate || wasLaser)),
+            !(g.openPalmCandidate || wasLaser || wasBow || g.bow),
         );
         handStatus(
           !g.ready
@@ -851,17 +922,16 @@ document.addEventListener("keydown", (e) => {
   )
     return;
   const key = e.key.toLowerCase();
-  if (
-    key === "f" &&
-    inDepth &&
-    !camera &&
-    pointer &&
-    !held() &&
-    !selection &&
-    !editTool
-  ) {
-    keyboardLaser = true;
-    e.preventDefault();
+  if (!camera && pointer && canUseTool()) {
+    if (key === "f" && bowKeyStart === null) {
+      keyboardLaser = true;
+      e.preventDefault();
+    }
+    if (key === "b" && !e.repeat && !keyboardLaser) {
+      bowKeyStart = performance.now();
+      bowAim = { point: { ...pointer }, charge: 0, ready: false };
+      e.preventDefault();
+    }
   }
   if (key === " " && e.target.tagName !== "BUTTON") {
     e.preventDefault();
@@ -881,6 +951,14 @@ document.addEventListener("keydown", (e) => {
 });
 document.addEventListener("keyup", (e) => {
   if (e.key.toLowerCase() === "f") keyboardLaser = false;
+  if (e.key.toLowerCase() === "b" && bowKeyStart !== null) {
+    if (pointer)
+      fireBow({
+        point: pointer,
+        charge: Math.min(1, (performance.now() - bowKeyStart) / 900),
+      });
+    bowAim = bowKeyStart = null;
+  }
 });
 window.addEventListener("blur", () => {
   cancelHold();
@@ -903,26 +981,46 @@ let prev = 0,
 function frame(now) {
   const dt = Math.min(50, Math.max(0, now - prev)) / 1000;
   prev = now;
-  const canFire =
-    inDepth &&
-    pointerId === null &&
-    !held() &&
-    !modal.open &&
-    !paused &&
-    !selection &&
-    !editTool;
-  let laser = null;
-  if (canFire) {
-    if (camera && handVisible && performance.now() - laserSampleTime < 160)
-      laser = palmLaser;
-    else if (!camera && keyboardLaser && pointer) laser = uv(pointer);
+  const canFire = canUseTool();
+  const freshHand =
+    camera && handVisible && performance.now() - laserSampleTime < 160;
+  if (bowKeyStart !== null && pointer && canFire) {
+    const charge = Math.min(1, (now - bowKeyStart) / 900);
+    bowAim = {
+      point: pointer,
+      charge: Math.max(0, charge),
+      ready: charge >= 0.35,
+    };
   }
-  const contact = laser ? yard.view.contact(laser) : null;
+  const bow = canFire && (freshHand || bowKeyStart !== null) ? bowAim : null;
+  let laser = null;
+  if (canFire && !bow) {
+    if (freshHand) laser = palmLaser;
+    else if (!camera && keyboardLaser && pointer) laser = pointer;
+  }
+  const contact = inDepth && laser ? yard.view.contact(uv(laser)) : null;
+  if (!inDepth && laser && laser.y > floorY) laser = { x: laser.x, y: floorY };
+  const sideHit = !inDepth && laser ? world.hit(laser) : null;
   if (!paused && !modal.open) {
-    acc += dt * (slow ? 0.25 : 1);
+    const simDt = dt * (slow ? 0.25 : 1);
+    if (!inDepth) {
+      for (const m of floorMarks) m.life -= simDt;
+      floorMarks = floorMarks.filter((m) => m.life > 0);
+      if (laser && !sideHit && laser.y >= floorY - 7) {
+        const mode = world.laserMode;
+        let mark = floorMarks.at(-1);
+        if (!mark || mark.mode !== mode || Math.abs(mark.x - laser.x) > 7) {
+          mark = { x: laser.x, mode, life: 0 };
+          floorMarks.push(mark);
+          if (floorMarks.length > 32) floorMarks.shift();
+        }
+        mark.life = mode === "freeze" ? 3.4 : 4.8;
+      }
+    }
+    acc += simDt;
     while (acc >= 1 / 120) {
       if (inDepth) yard.sim.step(contact?.body);
-      else world.step();
+      else world.step(sideHit);
       acc -= 1 / 120;
     }
     for (const f of fx) {
@@ -946,8 +1044,14 @@ function frame(now) {
       : world.marked
         ? "Hit the marked piece"
         : world.key === "domino"
-          ? "Tip every domino · " + world.tipped.size + "/10"
-          : info().goal;
+          ? "Tip every domino · " +
+            world.tipped.size +
+            "/" +
+            world.bodies.filter((b) => b.plugin.art.target === "domino").length
+          : world.key === "wreck" &&
+              !world.bodies.some((b) => b.plugin.art.target === "roof")
+            ? "Free build"
+            : info().goal;
   if ($("goal").textContent !== status) $("goal").textContent = status;
   const { dpr, scale, ox, oy } = view;
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * ox, dpr * oy);
@@ -973,8 +1077,9 @@ function frame(now) {
       yard.trajectory(),
       contact,
       paused || modal.open ? 0 : dt * (slow ? 0.25 : 1),
+      bow ? { uv: uv(bow.point), charge: bow.charge } : null,
     );
-    if (pointer && showClaw && !laser) {
+    if (pointer && showClaw && !laser && !bow) {
       ctx.save();
       ctx.translate(pointer.x, pointer.y);
       ctx.scale(1 / scale, 1 / scale);
@@ -986,6 +1091,7 @@ function frame(now) {
       );
       ctx.restore();
     }
+    if (bow) paintSight(ctx, bow.point, scale, bow.charge, bow.ready);
     requestAnimationFrame(frame);
     return;
   }
@@ -1002,7 +1108,8 @@ function frame(now) {
     view,
     {
       p: pointer,
-      showClaw,
+      floorMarks,
+      showClaw: showClaw && !laser && !bow,
       jaw,
       canGrab,
       held: Boolean(world.drag),
@@ -1012,6 +1119,9 @@ function frame(now) {
     },
     fx,
   );
+  if (laser) paintSideLaser(ctx, laser, view, world.laserMode, now);
+  if (bow)
+    paintBow(ctx, world.bowOrigin(), bow.point, scale, bow.charge, bow.ready);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

@@ -89,3 +89,53 @@ test("the claw can catch a narrow piece by its edge without grabbing a distant b
   world.release();
   assert.equal(world.grab({ x: 500, y: 80 }, 8), false);
 });
+
+for (const scene of ["wreck", "domino", "moon", "empty"]) {
+  test(scene + " freezes, saves, thaws and burns a side-view part", () => {
+    const s = yard(scene),
+      ball = s.part("ball", 600, 45);
+    Matter.Body.setVelocity(ball, { x: 4, y: 1 });
+    s.step(ball);
+    const at = { ...ball.position };
+    run(s, 240);
+    assert.deepEqual(ball.position, at);
+    assert.ok(s.hit(at) === ball && s.bodies.includes(ball));
+    s.laserMode = "burn";
+    const data = JSON.parse(JSON.stringify(s.snapshot()));
+    s.restore(data);
+    const reloaded = s.hit(at);
+    assert.ok(reloaded.isStatic && reloaded.frost > 1.9);
+    assert.equal(s.laserMode, "burn");
+    for (let i = 0; i < 35; i++) s.step(reloaded);
+    assert.ok(!reloaded.isStatic && reloaded.heat > 0);
+    for (let i = 0; i < 160; i++) s.step(reloaded);
+    assert.ok(!s.bodies.includes(reloaded));
+  });
+}
+test("frozen side-view ragdolls stay finite, and grabbing a limb thaws the whole group", () => {
+  const s = yard("wreck");
+  const held = s.bodies.find((b) => b.label === "head");
+  const group = s.related(held);
+  s.step(held);
+  run(s, 300);
+  assert.ok(group.every((b) => b.isStatic && Number.isFinite(b.angle)));
+  assert.ok(s.grab(held.position));
+  assert.ok(group.every((b) => !b.isStatic));
+  s.release();
+  run(s, 30);
+  assert.ok(group.every((b) => Number.isFinite(b.position.x)));
+});
+test("side-view arrows fly through the simulation, hit a marked crate and survive saving", () => {
+  for (const scene of ["empty", "moon"]) {
+    const s = yard(scene);
+    const target = s.piece("crate", 250, 290, { w: 40, h: 60 });
+    s.marked = target;
+    s.shootArrow(target.position, 0.85);
+    s.step();
+    const data = JSON.parse(JSON.stringify(s.snapshot()));
+    s.restore(data);
+    assert.ok(s.bodies.find((b) => b.label === "arrow").airborne);
+    run(s, 130);
+    assert.equal(s.won, true);
+  }
+});

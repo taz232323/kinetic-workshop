@@ -36,6 +36,75 @@ export function palmPose(points, aspect, side) {
     );
   });
 }
+// Compare joint angles and fingertip reach in hand space. The shape works
+// for either hand and remains the same when the player tilts their wrist.
+function fingerShape(points, i, aspect) {
+  if (![i, i + 1, i + 3].every((k) => points[k])) return "unclear";
+  const base = bone(points[i], points[i + 1], aspect);
+  const tip = bone(points[i + 1], points[i + 3], aspect);
+  const length = magnitude(base) * magnitude(tip);
+  if (length < 0.00001) return "unclear";
+  const bend = base.reduce((sum, n, j) => sum + n * tip[j], 0) / length;
+  const reach =
+    magnitude(bone(points[0], points[i + 3], aspect)) /
+    Math.max(0.001, magnitude(bone(points[0], points[i + 1], aspect)));
+  if (bend > 0.55 && reach > 1.13) return "up";
+  if (bend < 0.16 && reach < 1.1) return "folded";
+  return "unclear";
+}
+const bowDrawTime = 320;
+export class BowGesture {
+  reset() {
+    this.start = this.release = this.lastSign = null;
+    this.charge = 0;
+  }
+  sample(points, aspect, now, eligible) {
+    if (!eligible) {
+      this.reset();
+      return null;
+    }
+    if (now < (this.lockUntil || 0)) return { charge: 0, settling: true };
+    const fingers = [5, 9, 13, 17].map((i) => fingerShape(points, i, aspect));
+    const base =
+      fingers[0] === "up" && fingers[1] === "folded" && fingers[2] === "folded";
+    if (base && fingers[3] === "up") {
+      this.start ??= now;
+      this.lastSign = now;
+      this.release = null;
+      const age = now - this.start;
+      this.charge = Math.min(1, age / 900);
+      return { charge: this.charge, ready: age >= bowDrawTime };
+    }
+    if (this.start == null) return null;
+    if (
+      base &&
+      fingers[3] === "folded" &&
+      this.lastSign - this.start >= bowDrawTime
+    ) {
+      this.release ??= now;
+      const result = {
+        charge: this.charge,
+        ready: true,
+        releasing: true,
+        fire: now - this.release >= 60,
+      };
+      if (result.fire) {
+        this.reset();
+        this.lockUntil = now + 210;
+      }
+      return result;
+    }
+    // Briefly bridge an ambiguous pinky while it curls. A palm, pinch,
+    // tracking gap, or different finger combination cancels the draw.
+    if (base && fingers[3] === "unclear" && now - this.lastSign < 110)
+      return {
+        charge: this.charge,
+        ready: this.lastSign - this.start >= bowDrawTime,
+      };
+    this.reset();
+    return null;
+  }
+}
 // Match distances in camera pixels even on a widescreen or portrait camera.
 export function gesture(points, held, aspect = 1) {
   const length = (a, b) => Math.hypot((a.x - b.x) * aspect, a.y - b.y);
@@ -69,6 +138,7 @@ export function mapHand(point, aspect, bounds, reach = 0.76) {
 }
 
 export class HandTracker {
+  bowGesture = new BowGesture();
   time = null;
   held = false;
   ready = false;
@@ -88,6 +158,7 @@ export class HandTracker {
     return true;
   }
   miss() {
+    this.bowGesture.reset();
     this.palmSince = null;
     this.missing = true;
     this.pending = null;
@@ -159,6 +230,13 @@ export class HandTracker {
       this.held = g.pinched;
       this.pending = null;
     }
+    if (trackingGap) this.bowGesture.reset();
+    const bow = this.bowGesture.sample(
+      points,
+      aspect,
+      now,
+      this.ready && !this.held && g.ratio > 0.52 && !forwardPalm,
+    );
     const open = this.ready && !this.held && forwardPalm;
     if (!open || trackingGap) this.palmSince = null;
     if (open) this.palmSince ??= now;
@@ -186,12 +264,13 @@ export class HandTracker {
       palm: g.palm,
       motionPalm,
       releaseAt,
+      bow,
       openPalmCandidate: open,
       laser:
         open && now - this.palmSince >= 105 ? { ...this.palmCenter } : null,
       pinched: this.held,
       ready: this.ready,
-      canFlick: this.ready && !this.held && g.ratio >= 0.48 && !resumed,
+      canFlick: !bow && this.ready && !this.held && g.ratio >= 0.48 && !resumed,
       resumed,
       trackingGap,
       relocated,

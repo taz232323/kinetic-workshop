@@ -106,3 +106,19 @@ test("a frozen ragdoll and laser mode survive save/load, and legacy saves still 
   assert.equal(s.laserMode, "freeze");
   assert.ok(s.parts.every((b) => b.frost === 0 && b.heat === 0));
 });
+
+test("a bow shot travels down the 3D yard, survives a reload and topples its target", () => {
+  const s = new DepthWorld();
+  s.reset(false);
+  s.target = s.add("crate", [1.65, 0.7, -7]);
+  const original = s.target.position.clone();
+  s.shootArrow(s.target.position, 0.8);
+  steps(s, 12);
+  assert.ok(s.shot.position.z < 6 && s.shot.position.z > -7);
+  const save = JSON.parse(JSON.stringify(s.snapshot()));
+  s.restore(save);
+  assert.ok(s.shot.airborne);
+  steps(s, 180);
+  assert.ok(s.won);
+  assert.ok(original.distanceTo(s.target.position) > 0.2);
+});

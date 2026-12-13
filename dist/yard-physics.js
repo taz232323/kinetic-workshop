@@ -1,7 +1,9 @@
+import { expose } from "./thermal.js";
 import * as C from "./vendor/cannon-es.js";
 
 export const yardLimits = { left: -6, right: 6, back: -12, front: 8 };
 export const shapes = {
+  arrow: { size: [0.14, 0.14, 1.0], mass: 0.55 },
   ball: { r: 0.48, mass: 1.6 },
   crate: { size: [1.38, 1.38, 1.38], mass: 2.1 },
   barrel: { r: 0.58, h: 1.5, mass: 2.2 },
@@ -103,14 +105,20 @@ export class DepthWorld {
       sleepSpeedLimit: 0.08,
       sleepTimeLimit: 0.5,
     });
+    b.airborne = false;
     b.frost = 0;
     b.heat = 0;
     b.kind = kind;
     b.group = group;
     b.addEventListener("collide", ({ body, contact }) => {
+      if (b.kind === "arrow") b.airborne = false;
       const speed = Math.abs(contact.getImpactVelocityAlongNormal());
       if (speed > 2 && (!body.mass || body.id > b.id)) this.onImpact(speed);
-      if (!this.shot || this.won || b !== this.target || body !== this.shot)
+      if (
+        this.won ||
+        b !== this.target ||
+        (body !== this.shot && body.kind !== "arrow")
+      )
         return;
       if (speed < 0.45) return;
       this.won = true;
@@ -209,6 +217,7 @@ export class DepthWorld {
         if (part === b || (b.group && b.group === part.group))
           this.setFrost(part, 0);
       }
+    b.airborne = false;
     this.detach(b);
     b.wakeUp();
     const anchor = new C.Body({
@@ -266,6 +275,34 @@ export class DepthWorld {
       this.shot = body;
     }
   }
+  bowOrigin() {
+    return vec([1.65, 1.85, 7.1]);
+  }
+  shootArrow(to, charge) {
+    const arrows = this.parts.filter((b) => b.kind === "arrow");
+    if (arrows.length >= 16) this.remove(arrows[0]);
+    if (this.parts.length >= 160) return false;
+    const from = this.bowOrigin();
+    const flight = Math.max(
+      0.13,
+      Math.min(1.5, from.distanceTo(to) / (13 + 11 * charge)),
+    );
+    const arrow = this.add("arrow", from.toArray());
+    to.vsub(from, arrow.velocity);
+    arrow.velocity.scale(1 / flight, arrow.velocity);
+    arrow.velocity.y += 4.905 * flight;
+    arrow.linearDamping = 0;
+    arrow.airborne = true;
+    this.orientArrow(arrow);
+    this.shot = arrow;
+    return true;
+  }
+  orientArrow(b) {
+    if (b.airborne && !b.frost && b.velocity.lengthSquared() > 0.01) {
+      b.quaternion.setFromVectors(new C.Vec3(0, 0, -1), b.velocity.unit());
+      b.aabbNeedsUpdate = true;
+    }
+  }
   setFrost(body, remaining) {
     const frozen = remaining > 0;
     if (frozen !== Boolean(body.frost)) {
@@ -290,21 +327,10 @@ export class DepthWorld {
         hit &&
         (b === hit || (hit.group && b.group === hit.group)) &&
         !this.held;
-      if (exposed && this.laserMode === "freeze") {
-        b.heat = 0;
-        this.setFrost(b, 4);
-      } else if (exposed) {
-        if (b.frost) this.setFrost(b, Math.max(0, b.frost - 16 * dt));
-        else {
-          b.heat += dt / 1.3;
-          if (b.heat >= 1) spent = b;
-        }
-      } else {
-        if (b.frost) this.setFrost(b, b.frost - dt);
-        b.heat = Math.max(0, b.heat - dt * 0.55);
-      }
+      if (expose(b, exposed ? this.laserMode : null, this.setFrost)) spent = b;
     }
     if (spent) this.remove(spent);
+    for (const b of this.parts) if (b.airborne) this.orientArrow(b);
     this.world.step(dt);
   }
   snapshot() {
@@ -319,6 +345,7 @@ export class DepthWorld {
       shot: this.parts.indexOf(this.shot),
       parts: this.parts.map((b) => ({
         kind: b.kind,
+        ...(b.airborne ? { airborne: true } : {}),
         frost: b.frost,
         heat: b.heat,
         group: b.group,
@@ -345,6 +372,8 @@ export class DepthWorld {
       b.quaternion.set(...p.q);
       b.velocity.set(...p.v);
       b.angularVelocity.set(...p.w);
+      b.airborne = p.kind === "arrow" && !!p.airborne;
+      if (p.kind === "arrow") b.linearDamping = 0;
       b.heat = p.heat || 0;
       this.setFrost(b, p.frost || 0);
       this.group = Math.max(this.group, p.group);

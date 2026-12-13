@@ -1,3 +1,4 @@
+import { paintArrow } from "./tool-art.js";
 import { floorY } from "./physics.js";
 const ink = "#34372e",
   yellow = "#efba38",
@@ -95,6 +96,10 @@ export function paintPart(c, a) {
     y = -h / 2;
   c.lineJoin = "round";
   c.lineCap = "round";
+  if (k === "arrow") {
+    paintArrow(c, w);
+    return;
+  }
   if (k === "crate") {
     rect(c, x, y, w, h, "#b9864d", 2);
     rect(c, x + 4, y + 4, w - 8, h - 8, "#ce9b60", 0, 1);
@@ -564,6 +569,25 @@ export function paintGrabber(c, jaw, available, holding) {
 }
 export function renderWorld(c, s, v, input, fx) {
   background(c, s, v);
+  for (const m of input.floorMarks || []) {
+    c.save();
+    c.translate(m.x, floorY + 1);
+    c.globalAlpha = 0.75 * Math.min(1, m.life);
+    c.beginPath();
+    c.ellipse(0, 0, 13, 3, 0, 0, 2 * Math.PI);
+    c.fillStyle = m.mode === "freeze" ? "#82d7ea" : "#6d4336";
+    c.fill();
+    c.strokeStyle = m.mode === "freeze" ? "#e2feff" : "#e99952";
+    c.lineWidth = 1;
+    for (let i = -6; i <= 6; i += 4) {
+      c.beginPath();
+      c.moveTo(i - 2, 1.5);
+      c.lineTo(i, -1);
+      c.lineTo(i + 2, -0.5);
+      c.stroke();
+    }
+    c.restore();
+  }
   for (const b of s.bodies) {
     const h = Math.max(0, floorY - b.bounds.max.y),
       radius = Math.max(4, (b.bounds.max.x - b.bounds.min.x) * 0.45);
@@ -594,6 +618,28 @@ export function renderWorld(c, s, v, input, fx) {
     c.translate(b.position.x, b.position.y);
     c.rotate(b.angle);
     paintPart(c, b.plugin.art);
+    if (b.frost || b.heat > 0.015) {
+      const a = b.plugin.art;
+      c.beginPath();
+      if (a.r) c.arc(0, 0, a.r, 0, 2 * Math.PI);
+      else c.roundRect(-a.w / 2, -a.h / 2, a.w, a.h, Math.min(3, a.w / 3));
+      c.clip();
+      const r = a.r || Math.max(a.w, a.h);
+      c.fillStyle = b.frost
+        ? "#6fcdf89c"
+        : "rgba(69,27,12," + (0.17 + b.heat * 0.65) + ")";
+      c.fillRect(-r, -r, 2 * r, 2 * r);
+      c.strokeStyle = b.frost ? "#e5fbffd9" : "rgba(255,145,52," + b.heat + ")";
+      c.lineWidth = 1.2;
+      c.beginPath();
+      for (let i = -r; i < r; i += 13) {
+        c.moveTo(i, -r);
+        c.lineTo(i + 5, -3);
+        c.lineTo(i - 2, 3);
+        c.lineTo(i + 6, r);
+      }
+      c.stroke();
+    }
     c.restore();
   }
   if (s.marked) {

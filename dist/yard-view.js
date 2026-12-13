@@ -212,7 +212,21 @@ function partModel(b) {
     s = shapes[b.kind],
     k = b.kind;
   const { ink, steel, cream, yellow, rust, green } = palette;
-  if (k === "ball") {
+  if (k === "arrow") {
+    box(p, 0.063, 0.063, 0.92, 0xd2a65f);
+    mesh(
+      p,
+      geo("arrow-cap", () => new T.SphereGeometry(0.105, 12, 8)),
+      mat(0xf09851),
+      0,
+      0,
+      -0.46,
+    );
+    for (const angle of [0, Math.PI / 2]) {
+      const fin = box(p, 0.25, 0.04, 0.24, 0x399e8c, 0, 0, 0.36);
+      fin.rotation.z = angle;
+    }
+  } else if (k === "ball") {
     mesh(
       p,
       geo("ball", () => new T.SphereGeometry(s.r, 28, 20)),
@@ -359,6 +373,74 @@ function environment(scene) {
       );
   }
 }
+// Local -Z follows the nocked arrow, matching the projectile mesh.
+class YardBow {
+  constructor(scene) {
+    const group = (this.group = new T.Group());
+    scene.add(group);
+    const limbs = (this.limbs = new T.Group());
+    group.add(limbs);
+    for (const side of [-1, 1]) {
+      const curve = new T.CatmullRomCurve3(
+        [
+          [0, 0, 0],
+          [0, 0.34 * side, -0.11],
+          [0, 0.71 * side, 0.06],
+          [0, 1.04 * side, 0.38],
+          [0, 1.14 * side, 0.34],
+        ].map((p) => new T.Vector3(...p)),
+      );
+      mesh(
+        limbs,
+        new T.TubeGeometry(curve, 20, 0.052, 8, false),
+        mat(0xb78242),
+      );
+      mesh(
+        limbs,
+        geo("bow-end", () => new T.SphereGeometry(0.067, 10, 8)),
+        mat(0xf0bb58),
+        0,
+        1.14 * side,
+        0.34,
+      );
+    }
+    pipe(group, 0.084, 0.41, 0x297c6e, 0, 0, 0);
+    for (const y of [-0.19, -0.1, 0, 0.1, 0.19])
+      pipe(group, 0.089, 0.025, 0xcda468, 0, y, 0);
+    this.arrow = partModel({ kind: "arrow" });
+    group.add(this.arrow);
+    this.string = new T.Line(
+      new T.BufferGeometry().setFromPoints([
+        new T.Vector3(),
+        new T.Vector3(),
+        new T.Vector3(),
+      ]),
+      new T.LineBasicMaterial({ color: 0x484638 }),
+    );
+    this.string.frustumCulled = false;
+    group.add(this.string);
+    group.visible = false;
+  }
+  draw(draw, origin, destination) {
+    const group = this.group;
+    group.visible = !!draw;
+    if (!draw) return;
+    group.position.copy(origin);
+    // Object3D points its +Z toward lookAt. Reverse it for the arrow's -Z.
+    group.lookAt(destination);
+    group.rotateY(Math.PI);
+    group.rotateZ(-0.22);
+    const span = 1 - 0.12 * draw.charge,
+      pull = 0.35 + 0.55 * draw.charge;
+    this.limbs.scale.y = span;
+    const pos = this.string.geometry.attributes.position;
+    pos.setXYZ(0, 0, -1.14 * span, 0.34);
+    pos.setXYZ(1, 0, 0, pull);
+    pos.setXYZ(2, 0, 1.14 * span, 0.34);
+    pos.needsUpdate = true;
+    this.arrow.position.set(0.07, 0, pull - 0.5);
+  }
+}
 export class YardView {
   constructor(canvas) {
     this.canvas = canvas;
@@ -421,6 +503,7 @@ export class YardView {
     );
     this.landing.rotation.x = Math.PI / 2;
     this.landing.castShadow = false;
+    this.bow = new YardBow(this.scene);
     this.effects = new PalmEffects(this.scene);
     this.beamOrigin = new T.Vector3();
   }
@@ -560,7 +643,11 @@ export class YardView {
       body: root.userData.body,
     };
   }
-  draw(s, aim, contact = null, dt = 0) {
+  bowTarget(uv) {
+    return this.pick(uv)?.p || this.plane(uv, 0.1);
+  }
+  draw(s, aim, contact = null, dt = 0, draw = null) {
+    this.bow.draw(draw, draw && s.bowOrigin(), draw && this.bowTarget(draw.uv));
     this.effects.draw(contact, this.beamOrigin, s.laserMode, dt);
     this.prepare(s);
     this.marker.visible = !!s.target && !s.won;

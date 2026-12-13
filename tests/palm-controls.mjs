@@ -95,3 +95,84 @@ test("front-facing open palms on either hand light the laser; fist, pinch and ba
     assert.equal(released.releaseAt, time - 33);
   }
 });
+
+function folded(hand, ...tips) {
+  const pts = hand.map((p) => ({ ...p }));
+  for (const i of tips) {
+    pts[i].y = pts[i - 3].y + 0.045;
+    pts[i].z = -0.036;
+  }
+  return pts;
+}
+for (const side of ["Left", "Right"]) {
+  test(
+    side +
+      " hand draws with index and pinky, then fires exactly once on a confirmed pinky curl",
+    () => {
+      const tracker = new HandTracker(),
+        open = palm(side),
+        horns = folded(open, 12, 16),
+        point = folded(horns, 20);
+      let t = 0;
+      const hold = (points, n) =>
+        Array.from({ length: n }, () =>
+          tracker.sample(points, 1, (t += 32), side),
+        );
+      hold(open, 7);
+      for (const g of hold(horns, 12)) {
+        assert.ok(g.bow);
+        assert.equal(g.laser, null);
+        assert.equal(g.pinched, false);
+        assert.equal(g.canFlick, false);
+      }
+      assert.equal(hold(point, 1)[0].bow.fire, false);
+      const result = hold(point, 20);
+      assert.equal(result.filter((g) => g.bow?.fire).length, 1);
+      assert.equal(result.find((g) => g.bow?.fire).bow.ready, true);
+      assert.equal(hold(horns, 32).at(-1).bow.charge, 1);
+      assert.equal(
+        hold(open, 7).some((g) => g.bow?.fire),
+        false,
+      );
+      assert.ok(hold(open, 1)[0].laser);
+    },
+  );
+}
+test("pinch, peace sign, fist, brief bow poses and tracking loss cannot shoot", () => {
+  const open = palm(),
+    horns = folded(open, 12, 16),
+    point = folded(horns, 20),
+    pinch = horns.map((p) => ({ ...p }));
+  pinch[4] = { ...pinch[8] };
+  for (const interrupted of [
+    pinch,
+    folded(open, 16, 20),
+    folded(open, 8, 12, 16, 20),
+    open,
+    null,
+  ]) {
+    const tracker = new HandTracker();
+    let t = 0;
+    const hold = (pts, n) =>
+      Array.from({ length: n }, () =>
+        tracker.sample(pts, 1, (t += 32), "Right"),
+      );
+    hold(open, 8);
+    hold(horns, 7);
+    assert.equal(
+      hold(point, 6).some((g) => g.bow?.fire),
+      false,
+    );
+    hold(horns, 20);
+    if (interrupted)
+      assert.equal(
+        hold(interrupted, 5).some((g) => g.bow?.fire),
+        false,
+      );
+    else tracker.miss();
+    assert.equal(
+      hold(point, 12).some((g) => g.bow?.fire),
+      false,
+    );
+  }
+});

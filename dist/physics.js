@@ -1,3 +1,4 @@
+import { expose } from "./thermal.js";
 const { Engine, Bodies, Body, Composite, Constraint, Query, Vector, Events } =
   Matter;
 export const floorY = 320;
@@ -90,7 +91,8 @@ export class Sandbox {
     this.cooldown = 0;
     Events.on(this.engine, "beforeUpdate", () => {
       for (const joint of Composite.allConstraints(this.engine.world)) {
-        if (!joint.swing) continue;
+        if (!joint.swing || (joint.bodyA.isStatic && joint.bodyB.isStatic))
+          continue;
         const a = joint.bodyA,
           b = joint.bodyB;
         const delta = b.angle - a.angle - joint.rest;
@@ -114,6 +116,7 @@ export class Sandbox {
     });
     Events.on(this.engine, "collisionStart", (e) => {
       for (const { bodyA: a, bodyB: b } of e.pairs) {
+        a.airborne = b.airborne = false;
         const speed = Vector.magnitude(
           Vector.sub(Body.getVelocity(a), Body.getVelocity(b)),
         );
@@ -145,7 +148,7 @@ export class Sandbox {
     });
   }
   get bodies() {
-    return Composite.allBodies(this.engine.world).filter((b) => !b.isStatic);
+    return Composite.allBodies(this.engine.world).filter((b) => b.plugin.art);
   }
   clear() {
     this.release();
@@ -154,6 +157,7 @@ export class Sandbox {
     this.gantry = null;
     this.tether = null;
     this.marked = null;
+    this.laserMode = "freeze";
     this.won = false;
     this.armed = false;
     this.tipped = new Set();
@@ -197,6 +201,7 @@ export class Sandbox {
               kind === "limb" ? size.w * 0.42 : Math.min(3, size.w * 0.12),
           },
         });
+    b.frost = b.heat = 0;
     if (kind === "domino") Body.setInertia(b, b.inertia * 0.25);
     Composite.add(this.engine.world, b);
     return b;
@@ -346,6 +351,8 @@ export class Sandbox {
     if (!target) return false;
     const b = target.body;
     this.release();
+    b.airborne = false;
+    if (b.frost) for (const part of this.related(b)) this.setFrost(part, 0);
     this.armed = true;
     if (
       b.plugin.art.group &&
@@ -387,7 +394,7 @@ export class Sandbox {
     for (let i = 1; i <= steps; i++) {
       const p = Vector.add(a, Vector.mult(delta, i / steps)),
         obj = this.hit(p);
-      if (!obj) continue;
+      if (!obj || obj.isStatic) continue;
       const v = Vector.mult(Vector.normalise(delta), Math.min(21, speed * 9));
       Body.setVelocity(obj, Vector.add(Vector.mult(obj.velocity, 0.45), v));
       Body.setAngularVelocity(
@@ -407,7 +414,73 @@ export class Sandbox {
       return true;
     }
   }
-  step() {
+  related(b) {
+    const g = b.plugin.art.group;
+    return g ? this.bodies.filter((p) => p.plugin.art.group === g) : [b];
+  }
+  remove(b) {
+    const removed = new Set(this.related(b));
+    for (const c of Composite.allConstraints(this.engine.world)) {
+      if (removed.has(c.bodyA) || removed.has(c.bodyB)) {
+        Composite.remove(this.engine.world, c);
+        if (this.tether === c) this.tether = null;
+        if (this.drag === c) this.drag = null;
+      }
+    }
+    for (const part of removed) {
+      if (part === this.marked) this.marked = null;
+      this.tipped.delete(part.id);
+      Composite.remove(this.engine.world, part);
+    }
+  }
+  setFrost(b, remaining) {
+    if (b.isStatic !== remaining > 0) {
+      Body.setVelocity(b, { x: 0, y: 0 });
+      Body.setAngularVelocity(b, 0);
+      Body.setStatic(b, remaining > 0);
+    }
+    b.frost = remaining;
+  }
+  bowOrigin() {
+    return { x: this.width * 0.085, y: floorY - 78 };
+  }
+  shootArrow(to, charge) {
+    const arrows = this.bodies.filter((b) => b.label === "arrow");
+    if (arrows.length >= 16) this.remove(arrows[0]);
+    if (this.bodies.length >= 220) return false;
+    const from = this.bowOrigin();
+    const delta = Vector.sub(to, from);
+    const frames = Math.max(4, Vector.magnitude(delta) / (15 + 14 * charge));
+    const v = {
+      x: delta.x / frames,
+      y:
+        delta.y / frames -
+        0.5 *
+          this.engine.gravity.y *
+          this.engine.gravity.scale *
+          (1000 / 60) ** 2 *
+          frames,
+    };
+    const b = this.piece("arrow", from.x, from.y, { w: 39, h: 7 });
+    b.frictionAir = 0;
+    b.airborne = true;
+    Body.setAngle(b, Math.atan2(v.y, v.x));
+    Body.setVelocity(b, v);
+    this.armed = true;
+    return true;
+  }
+  step(hit = null) {
+    let spent;
+    const group = hit?.plugin.art.group;
+    for (const b of this.bodies) {
+      const lit =
+        !this.drag && (b === hit || (group && b.plugin.art.group === group));
+      if (lit) this.armed = true;
+      if (expose(b, lit ? this.laserMode : null, this.setFrost)) spent = b;
+      if (b.airborne && !b.frost && b.speed > 0.1)
+        Body.setAngle(b, Math.atan2(b.velocity.y, b.velocity.x));
+    }
+    if (spent) this.remove(spent);
     Engine.update(this.engine, 1000 / 120);
     if (!this.armed || this.won || this.marked) return;
     const bodies = this.bodies;
@@ -436,6 +509,7 @@ export class Sandbox {
       width: this.width,
       key: this.key,
       gantry: this.gantry,
+      laserMode: this.laserMode,
       won: this.won,
       armed: this.armed,
       tipped: bs
@@ -444,6 +518,9 @@ export class Sandbox {
       marked: bs.indexOf(this.marked),
       bodies: bs.map((b) => ({
         art: b.plugin.art,
+        frost: b.frost,
+        heat: b.heat,
+        airborne: !!b.airborne,
         x: b.position.x,
         y: b.position.y,
         a: b.angle,
@@ -469,28 +546,38 @@ export class Sandbox {
     this.clear();
     this.key = data.key;
     this.gantry = data.gantry;
+    this.laserMode = data.laserMode === "burn" ? "burn" : "freeze";
     this.won = data.won;
     this.armed = Boolean(data.armed);
     this.engine.gravity.y = scenes[this.key].gravity || 1;
     const groups = new Map();
-    const bs = data.bodies.map(({ art, x, y, a, v, spin }) => {
-      let extra = { ...art };
-      if (art.group) {
-        if (!groups.has(art.group)) groups.set(art.group, Body.nextGroup(true));
-        extra.group = groups.get(art.group);
-      }
-      const b = this.piece(
-        art.kind,
-        x,
-        y,
-        art.r ? { r: art.r } : { w: art.w, h: art.h },
-        extra,
-      );
-      Body.setAngle(b, a);
-      Body.setVelocity(b, v);
-      Body.setAngularVelocity(b, spin);
-      return b;
-    });
+    const bs = data.bodies.map(
+      ({ art, x, y, a, v, spin, frost, heat, airborne }) => {
+        let extra = { ...art };
+        if (art.group) {
+          if (!groups.has(art.group))
+            groups.set(art.group, Body.nextGroup(true));
+          extra.group = groups.get(art.group);
+        }
+        const b = this.piece(
+          art.kind,
+          x,
+          y,
+          art.r ? { r: art.r } : { w: art.w, h: art.h },
+          extra,
+        );
+        Body.setAngle(b, a);
+        Body.setVelocity(b, v);
+        Body.setAngularVelocity(b, spin);
+        b.heat = heat || 0;
+        this.setFrost(b, frost || 0);
+        if (b.label === "arrow") {
+          b.frictionAir = 0;
+          b.airborne = !!airborne;
+        }
+        return b;
+      },
+    );
     this.marked = bs[data.marked] || null;
     for (const index of data.tipped || [])
       if (bs[index]) this.tipped.add(bs[index].id);
