@@ -326,6 +326,16 @@ export class HandTracker {
       motionPalm,
       releaseAt,
       bow,
+      elementPose: forwardPalm
+        ? "palm"
+        : peace
+          ? "pair"
+          : [5, 9, 13, 17].every(
+                (i) => fingerShape(points, i, aspect) === "folded",
+              )
+            ? "fist"
+            : null,
+      palmPoint: center,
       openPalmCandidate: open,
       flood,
       peace,

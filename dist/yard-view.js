@@ -1,3 +1,5 @@
+import { ElementView, spiritModel } from "./element-view.js";
+import { spirits } from "./elements.js";
 import { TornadoView } from "./tornado-view.js";
 import { spinTime } from "./tornado.js";
 import { FloodView } from "./flood-view.js";
@@ -320,6 +322,7 @@ function partModel(b) {
     }
   } else if (k === "runner") {
     const type = runnerTypes[b.variant];
+    if (spirits[b.variant]) return spiritModel(b.variant);
     p.scale.setScalar(type.scale);
     if (b.variant === "skimmer") return skimmerModel(p, type.color);
     if (b.variant === "viper") return viperModel(p, type.color);
@@ -426,7 +429,42 @@ function partModel(b) {
   }
   return p;
 }
-function environment(scene, { length, center, back, rows }) {
+function sanctumFloor(length) {
+  return canvasMap(768, length * 64, (c, w, h) => {
+    const stones = ["#677983", "#71838a", "#78898c", "#6f8488", "#74868c"];
+    c.fillStyle = "#495f69";
+    c.fillRect(0, 0, w, h);
+    for (let row = 0; row < h / 74; row++)
+      for (let col = -1; col < 7; col++) {
+        const x = col * 128 + (row % 2) * 64,
+          y = row * 74;
+        c.fillStyle = stones[Math.abs(row * 11 + col * 7) % stones.length];
+        c.fillRect(x + 1, y + 1, 126, 72);
+        c.fillStyle = "#d2e1d31c";
+        c.fillRect(x + 3, y + 2, 121, 2);
+      }
+    c.strokeStyle = "#b4d4c5";
+    c.lineWidth = 3;
+    for (const d of [12, 23]) c.strokeRect(d, d, w - 2 * d, h - 2 * d);
+    c.translate(w / 2, h * 0.5);
+    for (const r of [69, 81, 101]) {
+      c.beginPath();
+      c.arc(0, 0, r, 0, Math.PI * 2);
+      c.stroke();
+    }
+    for (let i = 0; i < 8; i++) {
+      c.rotate(Math.PI / 4);
+      c.beginPath();
+      c.moveTo(0, -99);
+      c.lineTo(11, -48);
+      c.lineTo(0, -20);
+      c.lineTo(-11, -48);
+      c.closePath();
+      c.stroke();
+    }
+  });
+}
+function environment(scene, { length, center, back, rows }, elemental) {
   const { ink, steel, cream, yellow, green } = palette;
   for (const x of [-6.08, 6.08])
     box(scene, 0.16, 0.35, length + 0.3, ink, x, -0.2, center);
@@ -435,7 +473,7 @@ function environment(scene, { length, center, back, rows }) {
   const floor = mesh(
     scene,
     new T.PlaneGeometry(12, length, 24, rows - 1),
-    floorMaterial(length),
+    elemental ? sanctumFloor(length) : floorMaterial(length),
     0,
     0.003,
     center,
@@ -455,6 +493,7 @@ function environment(scene, { length, center, back, rows }) {
   floor.material.vertexColors = true;
   floor.rotation.x = -Math.PI / 2;
   floor.castShadow = false;
+  if (elemental) return floor;
   for (const x of [-6.14, 6.14])
     for (const z of [-10, -5, 0, 5]) {
       box(scene, 0.32, 0.27, 0.76, ink, x, 0.15, z);
@@ -668,7 +707,9 @@ export class YardView {
     }
     // The far loading bays frame each incoming lane. Gate lights at the
     // near end show the remaining defense points directly in the playfield.
-    const depot = this.battleDecor;
+    const depot = new T.Group();
+    this.battleDecor.add(depot);
+    this.depot = depot;
     box(depot, 10.8, 2.7, 1.35, 0x455953, 0, 0.98, battleYard.back - 0.98);
     box(depot, 11.15, 0.21, 1.6, 0x32443e, 0, 2.42, battleYard.back - 0.98);
     for (const x of [-3.25, 0, 3.25]) {
@@ -689,9 +730,19 @@ export class YardView {
     this.gateLights = [];
     for (let i = 0; i < 3; i++)
       this.gateLights.push(
-        box(depot, 0.36, 0.14, 0.2, 0x67e7bb, 4.55 + i * 0.43, 0.2, 6.48),
+        box(
+          this.battleDecor,
+          0.36,
+          0.14,
+          0.2,
+          0x67e7bb,
+          4.55 + i * 0.43,
+          0.2,
+          6.48,
+        ),
       );
     this.burstModels = new Map();
+    this.elementView = new ElementView(this.scene);
     this.tornado = new TornadoView(this.scene);
     this.flood = new FloodView(this.scene);
     this.marker = mesh(
@@ -772,15 +823,23 @@ export class YardView {
   }
   prepare(s) {
     this.battleDecor.visible = !!s.battle;
-    if (!this.floor || this.layout !== s.layout) {
+    const environmentKey = s.elements ? "sanctum" : s.layout;
+    if (this.environmentKey !== environmentKey) {
+      this.environmentKey = environmentKey;
+      this.depot.visible = !s.elements;
+      this.scene.background.setHex(s.elements ? 0xc3cfdd : 0xd9e8e7);
+      this.scene.fog.color.copy(this.scene.background);
       if (this.floor) this.floor.parent.visible = false;
       this.layout = s.layout;
-      if (!this.environments.has(s.layout)) {
+      if (!this.environments.has(environmentKey)) {
         const group = new T.Group();
         this.scene.add(group);
-        this.environments.set(s.layout, environment(group, s.layout));
+        this.environments.set(
+          environmentKey,
+          environment(group, s.layout, !!s.elements),
+        );
       }
-      this.floor = this.environments.get(s.layout);
+      this.floor = this.environments.get(environmentKey);
       this.floor.parent.visible = true;
       this.terrainVersion = -1;
     }
@@ -834,6 +893,14 @@ export class YardView {
         });
         m.userData.stage = stage;
       }
+      m.userData.fins?.forEach(
+        (w, i) =>
+          (w.rotation.z =
+            (i ? 1 : -1) * (0.13 + 0.49 * Math.sin(b.stride * 1.8))),
+      );
+      m.userData.tendrils?.forEach(
+        (w, i) => (w.rotation.z = 0.27 * Math.sin(b.stride * 0.7 + i)),
+      );
       if (m.userData.armor)
         m.userData.armor.forEach((light, i) => (light.visible = i < b.health));
       if (m.userData.legs)
@@ -1028,6 +1095,7 @@ export class YardView {
     this.drawBursts(s.bursts);
     this.flood.draw(s.flood, s.layout);
     this.tornado.draw(s.tornado, s.layout);
+    this.elementView.draw(s);
     this.effects.draw(contact, this.beamOrigin, s.laserMode, dt);
     this.prepare(s);
     this.marker.visible = !!s.target && !s.won;

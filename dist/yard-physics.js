@@ -1,3 +1,4 @@
+import { newElements, advanceElements } from "./elements.js";
 import { Tornado, spinTime } from "./tornado.js";
 import { Flood } from "./flood.js";
 import { CraterRecovery, liftFrozen } from "./crater-recovery.js";
@@ -75,6 +76,7 @@ export class DepthWorld {
     this.anchors = [];
     this.group = 0;
     this.battle = null;
+    this.elements = null;
     this.arrowType = "foam";
     this.shotHits = new Map();
     this.bursts = [];
@@ -117,9 +119,14 @@ export class DepthWorld {
     for (let i = 0; i < 4; i++)
       this.add("domino", [3.55, 0.73, -4.4 - i * 0.93]);
   }
-  resetBattle() {
+  resetBattle(elemental = false) {
     this.reset(false, true);
     this.battle = newBattle();
+    if (elemental) {
+      this.battle.elemental = true;
+      this.elements = newElements();
+      return;
+    }
     for (const [x, z] of [
       [-4.6, -4],
       [4.6, -1],
@@ -539,6 +546,7 @@ export class DepthWorld {
       }
     }
     storm.step(dt);
+    if (this.elements) advanceElements(this, dt);
     if (this.battle) advanceBattle(this, dt);
     if (this.flood.active) {
       const crest =
@@ -567,7 +575,8 @@ export class DepthWorld {
   snapshot() {
     const bodies = [...this.parts, ...this.anchors];
     return {
-      key: this.battle ? "battle" : "depth",
+      key: this.elements ? "elemental" : this.battle ? "battle" : "depth",
+      ...(this.elements ? { elements: structuredClone(this.elements) } : {}),
       arrowType: this.arrowType,
       ...(this.terrain
         ? {
@@ -594,6 +603,7 @@ export class DepthWorld {
           ? {
               variant: b.variant,
               health: b.health,
+              ...(b.pearl ? { pearl: b.pearl } : {}),
               stride: b.stride,
               ...(b.spinLeft ? { spinLeft: b.spinLeft } : {}),
               lane: b.lane,
@@ -619,14 +629,17 @@ export class DepthWorld {
     };
   }
   restore(data) {
-    this.reset(false, data.key === "battle");
+    this.reset(false, data.key === "battle" || data.key === "elemental");
     this.laserMode = data.laserMode === "burn" ? "burn" : "freeze";
     this.tornado = new Tornado(data.tornado);
     this.flood = new Flood(data.floodAge);
     this.arrowType = Object.hasOwn(arrowTypes, data.arrowType)
       ? data.arrowType
       : "foam";
-    if (data.key === "battle") this.battle = { ...newBattle(), ...data.battle };
+    if (data.key === "elemental")
+      this.elements = structuredClone(data.elements ?? newElements());
+    if (data.key === "battle" || data.key === "elemental")
+      this.battle = { ...newBattle(), ...data.battle };
     if (data.terrain) {
       const rows = this.layout.rows,
         savedRows = data.terrain[0].length;
@@ -669,6 +682,7 @@ export class DepthWorld {
       }
       if (p.kind === "runner") {
         b.health = p.health ?? (p.variant ? runnerTypes[b.variant].health : 1);
+        b.pearl = p.pearl || 0;
         b.stride = p.stride || 0;
         b.spinLeft = p.spinLeft || 0;
         b.stun = p.stun || 0;

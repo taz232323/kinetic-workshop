@@ -14,7 +14,7 @@ export class DepthYard {
     this.view.effects.reset();
     this.cancel();
     if (data) this.sim.restore(data);
-    else if (battle) this.sim.resetBattle();
+    else if (battle) this.sim.resetBattle(battle === "elemental");
     else this.sim.reset();
     this.view.prepare(this.sim);
   }

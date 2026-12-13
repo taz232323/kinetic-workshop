@@ -1,7 +1,9 @@
+import { spirits, spiritWaves } from "./elements.js";
 // Enemies advance on simulation time so pause and slow motion work
 // the same way for their movement, spawns, projectile flight and the gate.
 const lanes = [-2.7, 0.3, 3.1, -1.3, 2.1, -3.8, 1.2];
 export const runnerTypes = {
+  ...spirits,
   skimmer: {
     name: "Skimmer",
     gateDamage: 1,
@@ -65,7 +67,7 @@ export function startWave(b) {
   if (b.phase !== "ready" && b.phase !== "between") return;
   b.phase = "active";
   b.wave++;
-  b.remaining = waves[b.wave - 1].length;
+  b.remaining = (b.elemental ? spiritWaves : waves)[b.wave - 1].length;
   b.timer = 0;
 }
 export function advanceBattle(sim, dt) {
@@ -74,10 +76,14 @@ export function advanceBattle(sim, dt) {
   b.timer -= dt;
   if (b.remaining && b.timer <= 0 && sim.parts.length < 160) {
     const x = lanes[b.spawned % lanes.length];
-    const roster = waves[b.wave - 1];
+    const roster = (b.elemental ? spiritWaves : waves)[b.wave - 1];
     const variant = roster[roster.length - b.remaining];
     const height =
-      variant === "skimmer" ? 2.45 : variant === "viper" ? 0.27 : 1.05;
+      variant === "skimmer" || spirits[variant]?.flies
+        ? 2.45
+        : variant === "viper"
+          ? 0.27
+          : 1.05;
     const bot = sim.piece(
       "runner",
       [x, height, sim.layout.back + 1.7],
@@ -105,7 +111,7 @@ export function advanceBattle(sim, dt) {
       }
       continue;
     }
-    if (bot.frost || sim.held?.body === bot) continue;
+    if (bot.pearl || bot.frost || sim.held?.body === bot) continue;
     bot.stun = Math.max(0, (bot.stun || 0) - dt);
     if (bot.stun) continue;
     const pace = (0.82 + b.wave * 0.21) * runnerTypes[bot.variant].speed,
@@ -116,12 +122,15 @@ export function advanceBattle(sim, dt) {
       Math.min(1, (bot.position.z - start) / (6.05 - start)),
     );
     let lane = bot.lane + (0.15 - bot.lane) * progress;
-    if (bot.variant === "skimmer") {
+    if (bot.variant === "skimmer" || spirits[bot.variant]?.flies) {
       const altitude = 2.45 + 0.29 * Math.sin(bot.stride * 0.42);
       bot.velocity.y =
         Math.max(-2.2, Math.min(2.2, (altitude - bot.position.y) * 3.5)) +
         9.81 * dt;
-      lane += 0.42 * Math.sin(bot.stride * 0.28);
+      lane +=
+        (bot.variant === "kite" ? 1.42 : 0.42) * Math.sin(bot.stride * 0.28);
+    } else if (bot.variant === "bell") {
+      lane += 0.68 * Math.sin(bot.stride * 0.46);
     } else if (bot.variant === "viper") {
       lane += 1.15 * Math.sin(bot.stride * 0.36);
     }

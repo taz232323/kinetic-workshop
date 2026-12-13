@@ -1,3 +1,4 @@
+import { castElement, ElementGesture, spells } from "./elements.js";
 import { runnerTypes } from "./battle.js";
 import { arrowTypes, drawState } from "./arrow-types.js";
 import { paintBow, paintSideLaser, paintSight } from "./tool-art.js";
@@ -129,7 +130,53 @@ const battleScene = {
   menu: "Battle yard · 3D",
   goal: "Defend the gate",
 };
+const elementScene = {
+  title: "Elemental Battle",
+  menu: "Elemental battle · 3D",
+  goal: "Defend the crystal gate",
+};
+const elemental = () => !!(inDepth && yard?.sim.elements);
+const elementGesture = new ElementGesture();
+const choices = [
+  ["fire", 1, "Fireball", "Open palm"],
+  ["earth", 1, "Faultline", "Closed fist"],
+  ["water", 1, "Tide Pearl", "Two-finger sweep"],
+  ["wind", -1, "Wind ←", "Palm swipe left"],
+  ["wind", 1, "Wind →", "Palm swipe right"],
+];
+let spellIndex = 0;
+function chooseSpell(i) {
+  spellIndex = i;
+  [...$("spellBar").children].forEach((b, n) =>
+    b.setAttribute("aria-pressed", String(n === i)),
+  );
+}
+choices.forEach(([type, dir, name, hint], i) => {
+  const b = document.createElement("button"),
+    sub = document.createElement("small");
+  b.textContent = name;
+  b.style.setProperty("--element", spells[type].color);
+  b.title = hint + " · " + (i + 1) + " to select, then tap the yard";
+  sub.textContent = hint;
+  b.append(sub);
+  b.onclick = () => chooseSpell(i);
+  $("spellBar").append(b);
+});
+chooseSpell(0);
+function invokeSpell(type, dir, p) {
+  if (!elemental() || !p || paused || modal.open) return;
+  const success = castElement(yard.sim, type, yard.view.bowTarget(uv(p)), dir);
+  if (success) {
+    chooseSpell(
+      choices.findIndex(
+        (c) => c[0] === type && (type !== "wind" || c[1] === dir),
+      ),
+    );
+    toast(spells[type].name, 550);
+  }
+}
 function info() {
+  if (elemental()) return elementScene;
   return inDepth
     ? yard.sim.battle
       ? battleScene
@@ -137,6 +184,7 @@ function info() {
     : scenes[world.key];
 }
 function key() {
+  if (elemental()) return "elemental";
   return inDepth ? (yard.sim.battle ? "battle" : "depth") : world.key;
 }
 function held() {
@@ -154,6 +202,18 @@ function begin(p, t, hand = false) {
     : world.grab(p, hand ? 8 / view.scale : 0);
 }
 function modeControls() {
+  const el = elemental();
+  $("spellBar").hidden = !el;
+  for (const selector of [".quiver", ".weather-tools", ".tray", "#tools"])
+    document.querySelector(selector).hidden = el;
+  if (el) {
+    $("battleBar").hidden = false;
+    $("depthModes").hidden = $("laserModes").hidden = true;
+    $("inputHint").textContent = camera
+      ? "Aim with your palm. Hold for fire or earth. Start a sideways sweep over your target for water or wind. Relax between casts."
+      : "Select a spell, then click or tap a spirit or the ground. Keys 1–5 select spells.";
+    return;
+  }
   $("depthModes").hidden = !inDepth;
   $("laserModes").hidden = false;
   for (const btn of document.querySelectorAll("[data-arrow]"))
@@ -212,7 +272,7 @@ for (const btn of document.querySelectorAll("[data-arrow]"))
   btn.onclick = () => equip(btn.dataset.arrow);
 $("waveButton").onclick = () => {
   if (!inDepth || !yard.sim.battle) return;
-  if (["lost", "won"].includes(yard.sim.battle.phase)) startScene("battle");
+  if (["lost", "won"].includes(yard.sim.battle.phase)) startScene(key());
   paused = false;
   yard.sim.startWave();
   sync();
@@ -363,6 +423,7 @@ function sync() {
   $("reset").innerHTML = icon("reset");
 }
 for (const [key, s] of Object.entries({
+  elemental: elementScene,
   battle: battleScene,
   depth: depthScene,
   ...scenes,
@@ -409,13 +470,17 @@ function startScene(key, snapshot = null, name = "") {
   savedScene = snapshot;
   paused = Boolean(snapshot?.paused);
   world.width = normalWidth();
-  inDepth = key === "depth" || key === "battle";
+  elementGesture.reset();
+  inDepth = key === "depth" || key === "battle" || key === "elemental";
   if (inDepth) {
     try {
       yard ??= new DepthYard($("yard3d"), toast, (speed) => {
         if (sound) effect("impact", { x: 0, y: 0 }, speed);
       });
-      yard.reset(snapshot, key === "battle");
+      yard.reset(
+        snapshot,
+        key === "elemental" ? "elemental" : key === "battle",
+      );
     } catch (error) {
       console.error(error);
       inDepth = false;
@@ -599,6 +664,13 @@ canvas.onpointerdown = (e) => {
   if (pointerId !== null) return;
   e.preventDefault();
   canvas.focus();
+  if (elemental()) {
+    const p = loc(e);
+    pointer = p;
+    const [type, dir] = choices[spellIndex];
+    invokeSpell(type, dir, p);
+    return;
+  }
   cancelHold();
   pointerId = e.pointerId;
   canvas.setPointerCapture(e.pointerId);
@@ -755,53 +827,80 @@ function row(label, info) {
   return box;
 }
 $("help").onclick = () => {
-  panel("Workshop controls");
-  if (inDepth)
+  panel(elemental() ? "Elemental Battle controls" : "Workshop controls");
+  if (elemental()) {
     row(
-      "3D yard",
-      "In Aim throw, hold a piece and point at its destination. The dotted arc shows its flight. Release to launch. In Grab, drag to lift. Scroll while holding a piece, or push a pinched hand toward the webcam, to move it deeper. Place parts on the floor or on other parts.",
+      "Crystal gate",
+      "Clear three waves before the spirits break the gate. A Geode Hart costs two gate points. Other spirits cost one.",
     );
-  if (inDepth)
     row(
-      "Ball throw",
-      "Pinch a ball, push your hand toward the webcam, then open your fingers while moving. A faster push sends it farther.",
+      "Fireball · open palm",
+      "Aim at a spirit and hold an open palm still for half a second. The fireball bursts on contact and deals two damage nearby.",
     );
-  row(
-    "Quiver",
-    "Foam is quick. Blast needs 1.5 seconds and scatters nearby pieces on impact. Shockwave needs 2.2 seconds, pushes a wider area and opens a crater. The ground starts filling after 8 seconds and closes over the next 3. Release after the sight turns green. Use 1, 2 or 3 to switch arrows.",
-  );
-  if (inDepth && yard.sim.battle)
     row(
-      "Battle Yard",
-      "Defend the mint gate across the 22 m field. The gate has three points. A Bulwark breach costs two points and other breaches cost one. Clear three waves to win. Teal Scouts are fast and take one Foam hit. Orange Strikers take two. Purple Bulwarks are slow and take four. Blue Skimmers fly over craters and take one Foam hit. Lime Vipers weave along the ground and take two. Aim at a creature to see its health.",
+      "Faultline · fist",
+      "Close your fist over a target and hold for half a second. A ring of stone spires erupts, launching ground enemies and dealing three damage.",
     );
-  row(
-    "Flood · wave",
-    "Face an open palm toward the camera. Sweep it sideways about one palm-width and back in one quick wave. Water surges down the 3D yard or across a side-view map. Flood recharges in six seconds. You can also press G or tap Flood.",
-  );
-  row(
-    "Tornado · V sign",
-    "Point your index and middle fingers up in a V, curl your ring finger and pinky, and hold for half a second. Aim at a lane to send the funnel down it. Each enemy it catches takes one damage and spins backward. Aim and press T, or tap Tornado to send it down the center. Recharge takes seven seconds.",
-  );
-  const bowGuide = row(
-    "Bow · index + pinky",
-    "Hold up your index finger and pinky, with your middle and ring fingers curled. Move the sight over a piece. Once the sight turns green, curl just your pinky to shoot one foam arrow. Hold the sign longer for more power. Relax your hand to cancel. You can also aim with the mouse, hold B, then release B.",
-  );
-  const poses = document.createElement("span");
-  poses.className = "bow-poses";
-  poses.setAttribute("aria-hidden", "true");
-  poses.textContent = "🤘　☝️";
-  bowGuide.querySelector("strong").append(poses);
-  row(
-    "Palm laser",
-    "Choose Freeze or Burn in any map. Face an open palm toward the webcam, or aim with your mouse and hold F. Freeze holds a piece for four seconds. Burn thaws it and then burns through it.",
-  );
-  row("Grab", "Drag a piece and release it while moving to throw.");
-  row("Flick", "Start a swipe in empty space and sweep through a piece.");
-  row(
-    "Hands",
-    "Point to aim the claw. Its light turns green near a piece. Pinch to lift, open to drop, or sweep to flick. Choose Compact below to reach farther with less hand travel.",
-  );
+    row(
+      "Tide Pearl · two-finger sweep",
+      "Hold up your index and middle fingers and curl the others. Start over a target and sweep sideways. The pearl lifts nearby spirits for two seconds, then pops for one damage.",
+    );
+    row(
+      "Crosswind · open-palm swipe",
+      "Start over the spirits you want to move. Swipe an open palm left or right to shove the group that way. Begin moving promptly and relax your hand between casts.",
+    );
+    row(
+      "Mouse and touch",
+      "Select an attack below the field, then click or tap where it should land. Keys 1–5 also select attacks.",
+    );
+  } else {
+    if (inDepth)
+      row(
+        "3D yard",
+        "In Aim throw, hold a piece and point at its destination. The dotted arc shows its flight. Release to launch. In Grab, drag to lift. Scroll while holding a piece, or push a pinched hand toward the webcam, to move it deeper. Place parts on the floor or on other parts.",
+      );
+    if (inDepth)
+      row(
+        "Ball throw",
+        "Pinch a ball, push your hand toward the webcam, then open your fingers while moving. A faster push sends it farther.",
+      );
+    row(
+      "Quiver",
+      "Foam is quick. Blast needs 1.5 seconds and scatters nearby pieces on impact. Shockwave needs 2.2 seconds, pushes a wider area and opens a crater. The ground starts filling after 8 seconds and closes over the next 3. Release after the sight turns green. Use 1, 2 or 3 to switch arrows.",
+    );
+    if (inDepth && yard.sim.battle)
+      row(
+        "Battle Yard",
+        "Defend the mint gate across the 22 m field. The gate has three points. A Bulwark breach costs two points and other breaches cost one. Clear three waves to win. Teal Scouts are fast and take one Foam hit. Orange Strikers take two. Purple Bulwarks are slow and take four. Blue Skimmers fly over craters and take one Foam hit. Lime Vipers weave along the ground and take two. Aim at a creature to see its health.",
+      );
+    row(
+      "Flood · wave",
+      "Face an open palm toward the camera. Sweep it sideways about one palm-width and back in one quick wave. Water surges down the 3D yard or across a side-view map. Flood recharges in six seconds. You can also press G or tap Flood.",
+    );
+    row(
+      "Tornado · V sign",
+      "Point your index and middle fingers up in a V, curl your ring finger and pinky, and hold for half a second. Aim at a lane to send the funnel down it. Each enemy it catches takes one damage and spins backward. Aim and press T, or tap Tornado to send it down the center. Recharge takes seven seconds.",
+    );
+    const bowGuide = row(
+      "Bow · index + pinky",
+      "Hold up your index finger and pinky, with your middle and ring fingers curled. Move the sight over a piece. Once the sight turns green, curl just your pinky to shoot one foam arrow. Hold the sign longer for more power. Relax your hand to cancel. You can also aim with the mouse, hold B, then release B.",
+    );
+    const poses = document.createElement("span");
+    poses.className = "bow-poses";
+    poses.setAttribute("aria-hidden", "true");
+    poses.textContent = "🤘　☝️";
+    bowGuide.querySelector("strong").append(poses);
+    row(
+      "Palm laser",
+      "Choose Freeze or Burn in any map. Face an open palm toward the webcam, or aim with your mouse and hold F. Freeze holds a piece for four seconds. Burn thaws it and then burns through it.",
+    );
+    row("Grab", "Drag a piece and release it while moving to throw.");
+    row("Flick", "Start a swipe in empty space and sweep through a piece.");
+    row(
+      "Hands",
+      "Point to aim the claw. Its light turns green near a piece. Pinch to lift, open to drop, or sweep to flick. Choose Compact below to reach farther with less hand travel.",
+    );
+  }
   const settings = document.createElement("div"),
     label = document.createElement("label"),
     range = document.createElement("select");
@@ -903,6 +1002,7 @@ $("load").onclick = () => {
   }
 };
 function handLost() {
+  elementGesture.reset();
   if (holdOwner === "hand") {
     if (inDepth) yard.cancel();
     else world.release();
@@ -957,6 +1057,34 @@ $("camera").onclick = async () => {
         const first = !handVisible;
         handVisible = true;
         const p = mapHand(g, g.aspect, playBounds(), reachModes[reachMode]);
+        if (elemental()) {
+          const map = (q) =>
+            mapHand(q, g.aspect, playBounds(), reachModes[reachMode]);
+          pointer = map(g.palmPoint);
+          if (paused || yard.sim.battle.phase !== "active") {
+            elementGesture.reset();
+            handStatus("Palm tracked");
+            return;
+          }
+          const cast = elementGesture.sample(
+            g.elementPose,
+            g.palmPoint,
+            g.aspect,
+            now,
+            g.trackingGap || first,
+          );
+          if (cast) invokeSpell(cast.type, cast.direction, map(cast.point));
+          handStatus(
+            g.elementPose === "palm"
+              ? "Palm · hold or swipe"
+              : g.elementPose === "fist"
+                ? "Fist · Faultline"
+                : g.elementPose === "pair"
+                  ? "Two fingers · sweep"
+                  : "Palm tracked",
+          );
+          return;
+        }
         const wasLaser = Boolean(palmLaser);
         const wasBow = Boolean(bowAim);
         const bow = g.bow;
@@ -1066,19 +1194,25 @@ document.addEventListener("keydown", (e) => {
   )
     return;
   const key = e.key.toLowerCase();
-  if (key === "t" && !e.repeat) castTornado(pointer);
-  if (key === "g" && !e.repeat) castFlood();
-  const ammoKey = { 1: "foam", 2: "blast", 3: "quake" }[key];
-  if (ammoKey && !e.repeat) equip(ammoKey);
-  if (!camera && pointer && canUseTool()) {
-    if (key === "f" && bowKeyStart === null) {
-      keyboardLaser = true;
-      e.preventDefault();
-    }
-    if (key === "b" && !e.repeat && !keyboardLaser && !pointerBow) {
-      bowKeyStart = performance.now();
-      bowAim = { point: { ...pointer }, charge: 0, ready: false };
-      e.preventDefault();
+  if (elemental() && /^[1-5]$/.test(key)) {
+    chooseSpell(Number(key) - 1);
+    return;
+  }
+  if (!elemental()) {
+    if (key === "t" && !e.repeat) castTornado(pointer);
+    if (key === "g" && !e.repeat) castFlood();
+    const ammoKey = { 1: "foam", 2: "blast", 3: "quake" }[key];
+    if (ammoKey && !e.repeat) equip(ammoKey);
+    if (!camera && pointer && canUseTool()) {
+      if (key === "f" && bowKeyStart === null) {
+        keyboardLaser = true;
+        e.preventDefault();
+      }
+      if (key === "b" && !e.repeat && !keyboardLaser && !pointerBow) {
+        bowKeyStart = performance.now();
+        bowAim = { point: { ...pointer }, charge: 0, ready: false };
+        e.preventDefault();
+      }
     }
   }
   if (key === " " && e.target.tagName !== "BUTTON") {
@@ -1123,13 +1257,17 @@ document.addEventListener("visibilitychange", () => {
     }
   }
 });
-startScene("battle");
+startScene(
+  new URLSearchParams(location.search).get("mode") === "elemental"
+    ? "elemental"
+    : "battle",
+);
 let prev = 0,
   acc = 0;
 function frame(now) {
   const dt = Math.min(50, Math.max(0, now - prev)) / 1000;
   prev = now;
-  const canFire = canUseTool();
+  const canFire = !elemental() && canUseTool();
   const freshHand =
     camera && handVisible && performance.now() - laserSampleTime < 160;
   if (bowKeyStart !== null && pointer && canFire) {
@@ -1240,7 +1378,22 @@ function frame(now) {
         ? { uv: uv(bow.point), charge: bow.charge, type: yard.sim.arrowType }
         : null,
     );
-    if (pointer && showClaw && !laser && !bow) {
+    if (elemental() && pointer && (!camera || handVisible)) {
+      const enemy = yard.view.pick(uv(pointer))?.body;
+      const label =
+        enemy?.kind === "runner"
+          ? runnerTypes[enemy.variant].name +
+            " · " +
+            enemy.health +
+            "/" +
+            runnerTypes[enemy.variant].health
+          : "";
+      const type = choices[spellIndex][0],
+        progress =
+          1 - yard.sim.elements.cooldowns[type] / spells[type].cooldown;
+      paintSight(ctx, pointer, scale, progress, progress >= 1, label);
+    }
+    if (!elemental() && pointer && showClaw && !laser && !bow) {
       ctx.save();
       ctx.translate(pointer.x, pointer.y);
       ctx.scale(1 / scale, 1 / scale);

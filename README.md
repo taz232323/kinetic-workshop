@@ -38,3 +38,7 @@ The quiver works in every map. Foam fires quickly. Blast requires 1.5 seconds of
 - **Controls.** `dist/hands.js` converts MediaPipe landmarks into a mirrored pointer and pinch state. `dist/app.js` maps gestures and pointer events to the same simulation, manages the fixed timestep and browser-local saves, and handles UI.
 
 Run the physics and hand-control regression checks with `node --test tests/*.mjs` using Node 22.12 or newer.
+
+## Elemental Battle
+
+Choose **Elemental battle · 3D** in the scene menu or open `?mode=elemental`. Start the first wave to defend the crystal gate. Hold an open palm still to launch a fireball, or hold a fist to raise stone spires. Sweep two extended fingers sideways to lift spirits inside Tide Pearls. A quick sideways open-palm swipe pushes a cluster left or right. Start each sweep over your target and relax between casts. The five spell buttons and keys 1–5 select attacks for mouse and touch. Spirit stats, wave rosters and spell behavior live in `dist/elements.js`.

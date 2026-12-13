@@ -811,3 +811,10 @@ dialog p {
 }
 #tornadoButton { background: #e3e7f1; color: #394560; border-color: #9ba9c0; }
 #tornadoButton:disabled, #floodButton:disabled { opacity: .68; }
+
+#spellBar {display:flex; flex-wrap:wrap; gap:6px;}
+#spellBar[hidden], .quiver[hidden], .weather-tools[hidden], .tray[hidden], #tools[hidden] {display:none;}
+#spellBar button {display:grid; gap:2px; text-align:left; align-content:center; justify-items:start; padding:6px 11px; min-height:44px; border-left:4px solid var(--element);}
+#spellBar button small {font-size:11px; font-weight:500;}
+#spellBar button[aria-pressed="true"] {background:#263e3b;color:#fff;}
+@media(max-width:650px){#spellBar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;}#spellBar button{padding:6px;}}
