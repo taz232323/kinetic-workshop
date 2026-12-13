@@ -165,6 +165,7 @@ export class HandTracker {
   }
   miss() {
     this.bowGesture.reset();
+    this.twisterSince = null;
     this.waveGesture.reset(null, 0);
     this.wristWave.reset(null, 0);
     this.palmSince = null;
@@ -245,6 +246,24 @@ export class HandTracker {
       now,
       this.ready && !this.held && g.ratio > 0.52 && !forwardPalm,
     );
+    const peace =
+      this.ready &&
+      !this.held &&
+      g.ratio > 0.52 &&
+      !bow &&
+      !forwardPalm &&
+      fingerShape(points, 5, aspect) === "up" &&
+      fingerShape(points, 9, aspect) === "up" &&
+      fingerShape(points, 13, aspect) === "folded" &&
+      fingerShape(points, 17, aspect) === "folded";
+    if (!peace || trackingGap || side !== this.waveSide) {
+      this.twisterSince = null;
+      this.twisterFired = false;
+    }
+    if (peace) this.twisterSince ??= now;
+    const tornado =
+      peace && !this.twisterFired && now - this.twisterSince >= 550;
+    if (tornado) this.twisterFired = true;
     const open = this.ready && !this.held && forwardPalm;
     if (!open || trackingGap) this.palmSince = null;
     if (open) this.palmSince ??= now;
@@ -309,13 +328,21 @@ export class HandTracker {
       bow,
       openPalmCandidate: open,
       flood,
+      peace,
+      tornado,
       laser:
         open && !waving && now - this.palmSince >= 105
           ? { ...this.palmCenter }
           : null,
       pinched: this.held,
       ready: this.ready,
-      canFlick: !bow && this.ready && !this.held && g.ratio >= 0.48 && !resumed,
+      canFlick:
+        !peace &&
+        !bow &&
+        this.ready &&
+        !this.held &&
+        g.ratio >= 0.48 &&
+        !resumed,
       resumed,
       trackingGap,
       relocated,

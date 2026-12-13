@@ -10,6 +10,8 @@ const $ = (id) => document.getElementById(id),
   canvas = $("world"),
   ctx = canvas.getContext("2d");
 const icons = {
+  twister:
+    "M2 5c3-3 17-3 20 0-2 3-15 4-19 2 M5 10c3 2 12 2 14-1 M7 13c2 2 8 2 10 0 M9 16q3 2 6 0 M11 19q2 1 1 3",
   water:
     "M2 17c4 0 5-4 7-8 2-4 6-5 9-2-4-1-5 3-3 6 2 3 4 4 7 4 M2 20q3-2 6 0t6 0t8 0",
   snow: "M12 2v20 M3.34 7l17.32 10 M3.34 17 20.66 7 M9 4l3 3 3-3 M9 20l3-3 3 3 M4 10l4-1-1-4 M20 14l-4 1 1 4 M4 14l4 1-1 4 M20 10l-4-1 1-4",
@@ -91,6 +93,12 @@ function castFlood() {
   toast("Flood released", 1000);
 }
 $("floodButton").onclick = castFlood;
+function castTornado(point) {
+  if (!canUseTool() || pointerBow || bowAim) return;
+  const lane = inDepth && point ? yard.view.bowTarget(uv(point)).x : 0;
+  if (simulation().tornado.cast(lane)) toast("Tornado released", 1000);
+}
+$("tornadoButton").onclick = () => castTornado(null);
 function fireBow(draw) {
   if (!draw || !canUseTool()) return;
   const type = simulation().arrowType;
@@ -771,6 +779,10 @@ $("help").onclick = () => {
     "Flood · wave",
     "Face an open palm toward the camera. Sweep it sideways about one palm-width and back in one quick wave. Water surges down the 3D yard or across a side-view map. Flood recharges in six seconds. You can also press G or tap Flood.",
   );
+  row(
+    "Tornado · V sign",
+    "Point your index and middle fingers up in a V, curl your ring finger and pinky, and hold for half a second. Aim at a lane to send the funnel down it. Each enemy it catches takes one damage and spins backward. Aim and press T, or tap Tornado to send it down the center. Recharge takes seven seconds.",
+  );
   const bowGuide = row(
     "Bow · index + pinky",
     "Hold up your index finger and pinky, with your middle and ring fingers curled. Move the sight over a piece. Once the sight turns green, curl just your pinky to shoot one foam arrow. Hold the sign longer for more power. Relax your hand to cancel. You can also aim with the mouse, hold B, then release B.",
@@ -949,6 +961,7 @@ $("camera").onclick = async () => {
         const wasBow = Boolean(bowAim);
         const bow = g.bow;
         if (g.flood) castFlood();
+        if (g.tornado) castTornado(p);
         if (bow && canUseTool()) {
           palmLaser = null;
           pointer = p;
@@ -1007,15 +1020,19 @@ $("camera").onclick = async () => {
         handStatus(
           !g.ready
             ? "Open hand to aim"
-            : palmLaser
-              ? "Palm laser"
-              : holdOwner === "hand"
-                ? inDepth && yard.grip?.motion
-                  ? "Ball in hand"
-                  : "Holding piece"
-                : g.pinched
-                  ? "Claw closed"
-                  : "Tracking hand",
+            : g.peace
+              ? simulation().tornado.wait
+                ? "Tornado recharging"
+                : "Hold V to cast"
+              : palmLaser
+                ? "Palm laser"
+                : holdOwner === "hand"
+                  ? inDepth && yard.grip?.motion
+                    ? "Ball in hand"
+                    : "Holding piece"
+                  : g.pinched
+                    ? "Claw closed"
+                    : "Tracking hand",
         );
         pinched = g.pinched;
       },
@@ -1049,6 +1066,7 @@ document.addEventListener("keydown", (e) => {
   )
     return;
   const key = e.key.toLowerCase();
+  if (key === "t" && !e.repeat) castTornado(pointer);
   if (key === "g" && !e.repeat) castFlood();
   const ammoKey = { 1: "foam", 2: "blast", 3: "quake" }[key];
   if (ammoKey && !e.repeat) equip(ammoKey);
@@ -1160,11 +1178,14 @@ function frame(now) {
     }
     fx = fx.filter((f) => f.life > 0);
   }
-  const wait = Math.ceil(simulation().flood.wait);
-  const label = wait ? "Flood · " + wait + "s" : "Flood";
-  if ($("floodLabel").textContent !== label)
-    $("floodLabel").textContent = label;
-  $("floodButton").disabled = !!wait || !canUseTool() || !!bow;
+  for (const power of ["flood", "tornado"]) {
+    const wait = Math.ceil(simulation()[power].wait);
+    const name = power === "flood" ? "Flood" : "Tornado";
+    const label = wait ? name + " · " + wait + "s" : name;
+    if ($(power + "Label").textContent !== label)
+      $(power + "Label").textContent = label;
+    $(power + "Button").disabled = !!wait || !canUseTool() || !!bow;
+  }
   const status =
     inDepth && yard.sim.battle
       ? battleStatus(yard.sim.battle)

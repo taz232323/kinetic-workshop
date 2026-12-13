@@ -232,3 +232,27 @@ test("jitter, one-way motion and tracking gaps don't cast a flood", () => {
     assert.deepEqual(casts, [], pattern);
   }
 });
+
+test("a held V sign casts once per pose with either hand and resets after lost tracking", () => {
+  for (const side of ["Left", "Right"]) {
+    const tracker = new HandTracker(),
+      open = palm(side),
+      v = folded(open, 16, 20);
+    let now = 0;
+    const hold = (pose, count) =>
+      Array.from({ length: count }, () =>
+        tracker.sample(pose, 1, (now += 33), side),
+      );
+    hold(open, 5);
+    assert.ok(hold(v, 10).every((g) => !g.tornado));
+    tracker.miss();
+    const frames = hold(v, 50);
+    assert.ok(frames.slice(0, 15).every((g) => !g.tornado));
+    assert.equal(frames.filter((g) => g.tornado).length, 1);
+    assert.ok(
+      frames.every((g) => !g.flood && !g.canFlick && !g.laser && !g.bow),
+    );
+    hold(open, 3);
+    assert.equal(hold(v, 25).filter((g) => g.tornado).length, 1);
+  }
+});

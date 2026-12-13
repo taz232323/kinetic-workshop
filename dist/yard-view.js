@@ -1,3 +1,5 @@
+import { TornadoView } from "./tornado-view.js";
+import { spinTime } from "./tornado.js";
 import { FloodView } from "./flood-view.js";
 import { runnerTypes } from "./battle.js";
 import { arrowTypes } from "./arrow-types.js";
@@ -690,6 +692,7 @@ export class YardView {
         box(depot, 0.36, 0.14, 0.2, 0x67e7bb, 4.55 + i * 0.43, 0.2, 6.48),
       );
     this.burstModels = new Map();
+    this.tornado = new TornadoView(this.scene);
     this.flood = new FloodView(this.scene);
     this.marker = mesh(
       this.scene,
@@ -849,6 +852,11 @@ export class YardView {
       });
       m.position.copy(b.position);
       m.quaternion.copy(b.quaternion);
+      if (b.spinLeft) {
+        const t = 1 - b.spinLeft / spinTime;
+        m.rotateY(2 * Math.PI * t);
+        m.rotateX(-0.65 * Math.sin(t * Math.PI));
+      }
       m.updateMatrixWorld(true);
     }
   }
@@ -1019,6 +1027,7 @@ export class YardView {
     );
     this.drawBursts(s.bursts);
     this.flood.draw(s.flood, s.layout);
+    this.tornado.draw(s.tornado, s.layout);
     this.effects.draw(contact, this.beamOrigin, s.laserMode, dt);
     this.prepare(s);
     this.marker.visible = !!s.target && !s.won;

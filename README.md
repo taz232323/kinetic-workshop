@@ -20,6 +20,8 @@ The yard uses metres and a fixed 120 Hz physics step. In `dist/yard-physics.js`,
 
 ## Tools on every map
 
+Hold a V sign (index and middle fingers up) for half a second to send a tornado along the aimed lane. Each cast takes one health point from each enemy it catches and sends it spinning away from the gate. Aim and press **T**, or tap **Tornado** for a center-lane cast. Recharge takes seven simulation seconds.
+
 Wave a forward-facing open palm about one palm-width to either side and back within a second to send a breaking wall of water across the map. The crest lifts loose pieces and pushes enemies away from the gate. Press **G** or tap **Flood** for the same move. Recharge takes six simulation seconds.
 
 Choose **Freeze** or **Burn**, then face an open palm toward the webcam. Freeze holds a piece in place for four seconds after contact. Burn thaws it and consumes it with sustained exposure. With the mouse, point and hold **F**.

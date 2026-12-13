@@ -1,3 +1,4 @@
+import { Tornado } from "./tornado.js";
 import { Flood } from "./flood.js";
 import { CraterRecovery, liftFrozen } from "./crater-recovery.js";
 import { arrowTypes, ageBursts, craterDepth } from "./arrow-types.js";
@@ -171,6 +172,7 @@ export class Sandbox {
     this.laserMode = "freeze";
     this.arrowType = "foam";
     this.bursts = [];
+    this.tornado = new Tornado();
     this.flood = new Flood();
     this.shotHits = new Set();
     this.profile = null;
@@ -581,6 +583,27 @@ export class Sandbox {
         Body.setAngle(b, Math.atan2(b.velocity.y, b.velocity.x));
     }
     if (spent) this.remove(spent);
+    const storm = this.tornado;
+    if (storm.active) {
+      const unit = Math.min(this.width / 11, 52);
+      for (const b of this.bodies) {
+        if (b === this.drag?.bodyB || (b.isStatic && !b.frost)) continue;
+        if (
+          !storm.catches(
+            b,
+            Math.abs(b.position.x - this.width * storm.progress) / unit,
+            (floorY - b.position.y) / unit,
+            0.34,
+          )
+        )
+          continue;
+        if (b.frost) this.setFrost(b, 0);
+        this.armed = true;
+        Body.setVelocity(b, { x: 8.2, y: -6.1 });
+        Body.setAngularVelocity(b, -0.19);
+      }
+    }
+    storm.step(1 / 120);
     if (this.flood.active) {
       this.armed = true;
       for (const b of this.bodies) {
@@ -627,6 +650,7 @@ export class Sandbox {
     const bs = this.bodies;
     return {
       version: 1,
+      ...(this.tornado.wait ? { tornado: this.tornado.snapshot() } : {}),
       ...(this.flood.wait ? { floodAge: this.flood.age } : {}),
       width: this.width,
       key: this.key,
@@ -644,6 +668,9 @@ export class Sandbox {
       marked: bs.indexOf(this.marked),
       bodies: bs.map((b) => ({
         art: b.plugin.art,
+        ...(this.tornado.active && this.tornado.hit.has(b)
+          ? { tornadoHit: true }
+          : {}),
         frost: b.frost,
         heat: b.heat,
         airborne: !!b.airborne,
@@ -672,6 +699,7 @@ export class Sandbox {
     this.clear();
     this.key = data.key;
     this.gantry = data.gantry;
+    this.tornado = new Tornado(data.tornado);
     this.flood = new Flood(data.floodAge);
     this.arrowType = Object.hasOwn(arrowTypes, data.arrowType)
       ? data.arrowType
@@ -687,7 +715,7 @@ export class Sandbox {
     this.engine.gravity.y = scenes[this.key].gravity || 1;
     const groups = new Map();
     const bs = data.bodies.map(
-      ({ art, x, y, a, v, spin, frost, heat, airborne }) => {
+      ({ art, x, y, a, v, spin, frost, heat, airborne, tornadoHit }) => {
         let extra = { ...art };
         if (art.group) {
           if (!groups.has(art.group))
@@ -701,6 +729,7 @@ export class Sandbox {
           art.r ? { r: art.r } : { w: art.w, h: art.h },
           extra,
         );
+        if (tornadoHit) this.tornado.hit.add(b);
         Body.setAngle(b, a);
         Body.setVelocity(b, v);
         Body.setAngularVelocity(b, spin);

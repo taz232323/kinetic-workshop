@@ -346,3 +346,59 @@ test("a side-view flood lifts and carries a ball across the map", () => {
   step(s, 200);
   assert.equal(s.flood.active, false);
 });
+
+test("the funnel deals one hit to each enemy type and throws survivors back", () => {
+  for (const variant of ["scout", "striker", "bulwark", "viper", "skimmer"]) {
+    const s = new DepthWorld();
+    s.resetBattle();
+    const y = variant === "skimmer" ? 2.45 : 0.85;
+    const body = s.piece("runner", [0, y, 3], 0, variant),
+      hp = body.health;
+    const outside = s.piece("runner", [-4.9, 1, 3], 0, "bulwark");
+    if (variant === "skimmer") s.setFrost(body, 4);
+    assert.ok(s.tornado.cast());
+    let n = 0;
+    while (body.health === hp && n++ < 100) s.step();
+    assert.equal(body.health, hp - 1, variant);
+    assert.ok(body.spinLeft > 0 && body.velocity.z < -4);
+    assert.equal(outside.health, 4);
+    const z = body.position.z;
+    step(s, 12);
+    assert.ok(body.position.z < z - 0.25);
+    const snap = save(s);
+    s.restore(snap);
+    assert.deepEqual(save(s), snap);
+    const same = s.parts.find((b) => b.variant === variant);
+    // Move it back into the funnel after reload: the same cast has already hit it.
+    same.position.set(s.tornado.x, 1, s.tornado.z(s.layout));
+    s.step();
+    assert.equal(same.health, hp - 1);
+    step(s, 100);
+    assert.equal(s.battle.stopped, hp === 1 ? 1 : 0);
+    assert.equal(s.parts.includes(same), hp > 1);
+  }
+});
+test("a second tornado can damage the same enemy after recharge", () => {
+  const s = new DepthWorld();
+  s.resetBattle();
+  const b = s.piece("runner", [1, 1, 2], 0, "bulwark");
+  for (const remaining of [3, 2]) {
+    b.position.set(1, 1, 2);
+    b.velocity.setZero();
+    assert.ok(s.tornado.cast(1));
+    assert.equal(s.tornado.cast(), false);
+    step(s, 850);
+    assert.equal(b.health, remaining);
+  }
+});
+test("the side-view tornado spins and throws loose pieces and persists its hit list", () => {
+  const s = new Sandbox(1000, () => {});
+  s.reset("empty");
+  const b = s.part("crate", 270, 295);
+  s.tornado.cast();
+  let n = 0;
+  while (!s.tornado.hit.has(b) && n++ < 140) s.step();
+  assert.ok(b.velocity.x > 5 && b.angularVelocity < -0.1);
+  s.restore(save(s));
+  assert.ok(s.tornado.hit.has(s.bodies[0]));
+});

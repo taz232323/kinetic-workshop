@@ -1,3 +1,4 @@
+import { Tornado, spinTime } from "./tornado.js";
 import { Flood } from "./flood.js";
 import { CraterRecovery, liftFrozen } from "./crater-recovery.js";
 import { arrowTypes, craterDepth, ageBursts } from "./arrow-types.js";
@@ -77,6 +78,7 @@ export class DepthWorld {
     this.arrowType = "foam";
     this.shotHits = new Map();
     this.bursts = [];
+    this.tornado = new Tornado();
     this.flood = new Flood();
     this.terrain = null;
     this.recovery = new CraterRecovery();
@@ -132,9 +134,10 @@ export class DepthWorld {
     if (this.battle) this.battle.stopped++;
     this.remove(bot);
   }
-  damageRunner(bot, amount) {
+  damageRunner(bot, amount, finishSpin = false) {
+    if (!bot.health) return;
     bot.health = Math.max(0, bot.health - amount);
-    if (bot.health === 0) this.defeat(bot);
+    if (bot.health === 0 && !finishSpin) this.defeat(bot);
   }
   installTerrain(data) {
     if (data && data === this.terrain) {
@@ -501,6 +504,41 @@ export class DepthWorld {
         this.damageRunner(spent, 1);
       } else this.remove(spent);
     }
+    for (const b of this.parts) {
+      if (b.spinLeft > 0 && !b.frost) {
+        b.spinLeft = Math.max(0, b.spinLeft - dt);
+        if (!b.spinLeft && !b.health) this.defeat(b);
+      }
+    }
+    const storm = this.tornado;
+    if (storm.active) {
+      const z = storm.z(this.layout);
+      for (const b of this.parts) {
+        if (this.held?.body === b || (b.kind === "runner" && !b.health))
+          continue;
+        const dx = b.position.x - storm.x;
+        if (
+          !storm.catches(
+            b,
+            Math.hypot(dx, b.position.z - z),
+            b.position.y,
+            Math.min(0.6, b.boundingRadius * 0.65),
+          )
+        )
+          continue;
+        if (b.frost) this.setFrost(b, 0);
+        b.wakeUp();
+        b.velocity.set(dx > 0 ? -1.55 : 1.55, 3.5, -6);
+        if (b.kind === "runner") {
+          b.spinLeft = spinTime;
+          b.stun = Math.max(b.stun || 0, spinTime + 0.13);
+          this.damageRunner(b, 1, true);
+        } else {
+          b.angularVelocity.set(-4, 9, 2);
+        }
+      }
+    }
+    storm.step(dt);
     if (this.battle) advanceBattle(this, dt);
     if (this.flood.active) {
       const crest =
@@ -539,6 +577,7 @@ export class DepthWorld {
         : {}),
       ...(this.battle ? { battle: { ...this.battle } } : {}),
       version: 1,
+      ...(this.tornado.wait ? { tornado: this.tornado.snapshot() } : {}),
       ...(this.flood.wait ? { floodAge: this.flood.age } : {}),
       mode: this.mode,
       laserMode: this.laserMode,
@@ -547,12 +586,16 @@ export class DepthWorld {
       shot: this.parts.indexOf(this.shot),
       parts: this.parts.map((b) => ({
         kind: b.kind,
+        ...(this.tornado.active && this.tornado.hit.has(b)
+          ? { tornadoHit: true }
+          : {}),
         ...(b.kind === "arrow" ? { arrowType: b.arrowType || "foam" } : {}),
         ...(b.kind === "runner"
           ? {
               variant: b.variant,
               health: b.health,
               stride: b.stride,
+              ...(b.spinLeft ? { spinLeft: b.spinLeft } : {}),
               lane: b.lane,
               stun: b.stun || 0,
             }
@@ -578,6 +621,7 @@ export class DepthWorld {
   restore(data) {
     this.reset(false, data.key === "battle");
     this.laserMode = data.laserMode === "burn" ? "burn" : "freeze";
+    this.tornado = new Tornado(data.tornado);
     this.flood = new Flood(data.floodAge);
     this.arrowType = Object.hasOwn(arrowTypes, data.arrowType)
       ? data.arrowType
@@ -614,6 +658,7 @@ export class DepthWorld {
         p.group,
         Object.hasOwn(runnerTypes, p.variant) ? p.variant : "striker",
       );
+      if (p.tornadoHit) this.tornado.hit.add(b);
       b.quaternion.set(...p.q);
       b.velocity.set(...p.v);
       b.angularVelocity.set(...p.w);
@@ -625,6 +670,7 @@ export class DepthWorld {
       if (p.kind === "runner") {
         b.health = p.health ?? (p.variant ? runnerTypes[b.variant].health : 1);
         b.stride = p.stride || 0;
+        b.spinLeft = p.spinLeft || 0;
         b.stun = p.stun || 0;
         b.lane = p.lane ?? p.p[0];
       }

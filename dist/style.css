@@ -799,7 +799,8 @@ dialog p {
   }
 }
 
-#floodButton {
+.weather-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+#tornadoButton, #floodButton {
   background: #d7f1ed;
   border-color: #76aba7;
   color: #155459;
@@ -808,4 +809,5 @@ dialog p {
   font-size: 13px;
   justify-content: center;
 }
-#floodButton:disabled { opacity: .68; }
+#tornadoButton { background: #e3e7f1; color: #394560; border-color: #9ba9c0; }
+#tornadoButton:disabled, #floodButton:disabled { opacity: .68; }

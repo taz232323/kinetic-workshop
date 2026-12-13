@@ -91,6 +91,7 @@ export function advanceBattle(sim, dt) {
     b.timer = Math.max(1.5, 2.9 - 0.34 * b.wave);
   }
   for (const bot of sim.parts.filter((p) => p.kind === "runner")) {
+    if (!bot.health && bot.spinLeft) continue;
     if (bot.position.y < 0.05) {
       sim.defeat(bot);
       continue;

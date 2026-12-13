@@ -567,6 +567,55 @@ export function paintGrabber(c, jaw, available, holding) {
     1,
   );
 }
+function paintTornado(c, s) {
+  const storm = s.tornado,
+    unit = Math.min(s.width / 11, 52) * storm.scale;
+  c.save();
+  c.translate(s.width * storm.progress, floorY);
+  c.scale(unit, unit);
+  const haze = c.createLinearGradient(-1.7, 0, 1.7, 0);
+  haze.addColorStop(0, "#687b8e11");
+  haze.addColorStop(0.5, "#78899e60");
+  haze.addColorStop(1, "#afc4ce22");
+  c.fillStyle = haze;
+  c.beginPath();
+  c.moveTo(-0.1, 0);
+  c.bezierCurveTo(-0.26, -1, -1.15, -3, -1.84, -4.7);
+  c.quadraticCurveTo(0, -4.93, 1.66, -4.7);
+  c.bezierCurveTo(0.92, -3, 0.31, -1, 0.1, 0);
+  c.fill();
+  for (const [phase, color, width] of [
+    [0, "#667287b8", 0.24],
+    [2.6, "#8194aaca", 0.19],
+    [0.2, "#deedf5ed", 0.055],
+    [2.9, "#b9d8e3e0", 0.045],
+  ]) {
+    c.fillStyle = color;
+    c.beginPath();
+    for (const edge of [-1, 1])
+      for (let i = 0; i <= 80; i++) {
+        const t = (edge < 0 ? i : 80 - i) / 80,
+          h = Math.max(
+            0,
+            t + (edge * width * (0.12 + t) * Math.sin(Math.PI * t)) / 5,
+          );
+        const x =
+          0.17 * Math.sin(5 * h) +
+          (0.17 + 1.72 * h ** 0.78) * Math.cos(phase + storm.age * 7 + t * 16);
+        if (i === 0 && edge < 0) c.moveTo(x, -0.08 - 4.7 * h);
+        else c.lineTo(x, -0.08 - 4.7 * h);
+      }
+    c.closePath();
+    c.fill();
+  }
+  c.fillStyle = "#847a69";
+  for (let i = 0; i < 17; i++) {
+    const t = (i * 0.618 + storm.age * 0.61) % 1,
+      a = i * 2.4 + storm.age * 7;
+    c.fillRect((0.38 + 1.9 * t) * Math.cos(a), -0.15 - 4.6 * t, 0.09, 0.065);
+  }
+  c.restore();
+}
 function paintFlood(c, s) {
   const { progress, height, age } = s.flood;
   c.save();
@@ -724,6 +773,7 @@ export function renderWorld(c, s, v, input, fx) {
     c.restore();
   }
   if (s.flood.active) paintFlood(c, s);
+  if (s.tornado.active) paintTornado(c, s);
   for (const burst of s.bursts) {
     const t = burst.age / 0.65,
       quake = burst.type === "quake",
