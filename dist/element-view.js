@@ -1,5 +1,5 @@
 import * as T from "./vendor/three.module.min.js";
-import { flamePosition, spirits } from "./elements.js";
+import { flamePosition, spirits, spells } from "./elements.js";
 
 const forms = {
   shard: new T.OctahedronGeometry(1),
@@ -81,6 +81,26 @@ export function spiritModel(type) {
         [side * 0.23, -0.015, -0.34],
         [0.26, 0.09, 0.25],
       );
+      for (let j = 0; j < 3; j++) {
+        const stripe = gleam(
+          wing,
+          "shard",
+          moth ? 0xffdc69 : 0xe4ffd9,
+          [side * (0.27 + j * 0.15), 0.13, -0.07 + j * 0.055],
+          [0.05, 0.018, moth ? 0.11 : 0.145],
+        );
+        stripe.rotation.y = side * 0.5;
+      }
+      if (!moth) {
+        const streamer = part(
+          wing,
+          "shard",
+          0x41a88b,
+          [side * 0.41, 0.045, -0.49],
+          [0.075, 0.025, 0.42],
+        );
+        streamer.rotation.y = -side * 0.27;
+      }
       if (moth)
         part(
           p,
@@ -95,6 +115,16 @@ export function spiritModel(type) {
     part(p, "dome", c, [0, 0.06, 0], [0.59, 0.62, 0.54], 0.82);
     hoop(p, 0xb9fff1, 0, 0.07, 0, 0.54);
     part(p, "shard", 0xfadcaf, [0, 0.12, 0], [0.22, 0.34, 0.22]);
+    for (let i = 0; i < 10; i++) {
+      const a = (i * Math.PI) / 5;
+      gleam(
+        p,
+        "pearl",
+        0x9affed,
+        [0.53 * Math.cos(a), 0.11, 0.5 * Math.sin(a)],
+        [0.057, 0.078, 0.057],
+      );
+    }
     for (let i = 0; i < 7; i++) {
       const a = (i * Math.PI * 2) / 7;
       tendrils.push(
@@ -111,6 +141,20 @@ export function spiritModel(type) {
     part(p, "stone", 0x60605f, [0, -0.02, -0.06], [0.46, 0.46, 0.67]);
     part(p, "stone", 0xb1a78a, [0, 0.39, 0.41], [0.29, 0.35, 0.33]);
     for (const side of [-1, 1]) {
+      gleam(
+        p,
+        "shard",
+        0xe6abff,
+        [side * 0.43, 0.1, -0.12],
+        [0.11, 0.24, 0.26],
+      ).rotation.z = -side * 0.35;
+      part(
+        p,
+        "shard",
+        0xbe97de,
+        [side * 0.35, 1.05, 0.33],
+        [0.055, 0.24, 0.07],
+      ).rotation.z = -side * 0.67;
       for (const z of [-0.44, 0.32])
         part(p, "rod", 0x5b5656, [side * 0.31, -0.53, z], [0.096, 0.32, 0.096]);
       part(
@@ -146,73 +190,259 @@ export function spiritModel(type) {
   p.userData.tendrils = tendrils;
   return p;
 }
+
+const lights = new Map();
+function luminous(color) {
+  if (!lights.has(color)) lights.set(color, new T.MeshBasicMaterial({ color }));
+  return lights.get(color);
+}
+function gleam(group, form, color, pos, size) {
+  const m = new T.Mesh(forms[form], luminous(color));
+  m.position.set(...pos);
+  m.scale.set(...size);
+  group.add(m);
+  return m;
+}
+let haloTexture;
+const halos = new Map();
+function halo(group, color, size) {
+  if (!haloTexture) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const ctx = c.getContext("2d"),
+      grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    for (const [r, a] of [
+      [0, 0.95],
+      [0.2, 0.8],
+      [0.48, 0.31],
+      [1, 0],
+    ])
+      grad.addColorStop(r, "rgba(255,255,255," + a + ")");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+    haloTexture = new T.CanvasTexture(c);
+  }
+  if (!halos.has(color))
+    halos.set(
+      color,
+      new T.SpriteMaterial({
+        color,
+        map: haloTexture,
+        transparent: true,
+        depthWrite: false,
+        blending: T.AdditiveBlending,
+      }),
+    );
+  const sprite = new T.Sprite(halos.get(color));
+  sprite.scale.set(size, size, 1);
+  group.add(sprite);
+  return sprite;
+}
+// One instanced draw for the fragments of a single impact. Motion depends on
+// simulation age, so particles also pause and resume with the spell.
+const particlePose = new T.Object3D();
+function fragments(group, form, palette, count) {
+  const m = new T.InstancedMesh(forms[form], luminous(0xffffff), count);
+  for (let i = 0; i < count; i++)
+    m.setColorAt(i, new T.Color(palette[i % palette.length]));
+  m.frustumCulled = false;
+  m.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  group.userData.fragments = m;
+  group.add(m);
+}
+function scatter(group, t, range, lift, size) {
+  const m = group.userData.fragments;
+  for (let i = 0; i < m.count; i++) {
+    const a = i * 2.39996,
+      r = range * (0.33 + 0.67 * ((i * 0.61803) % 1)) * Math.sqrt(t);
+    const height =
+      Math.sin(t * Math.PI) * lift * (0.4 + 0.6 * ((i * 0.4142) % 1));
+    particlePose.position.set(r * Math.cos(a), height + 0.07, r * Math.sin(a));
+    particlePose.rotation.set(a + t * 6, a * 0.6 + t * 5, t * 7);
+    const k =
+      size *
+        (0.55 + (0.45 * (i % 4)) / 3) *
+        Math.sin(Math.PI * Math.min(1, t * 1.7)) +
+      size * 0.25 * (1 - t);
+    particlePose.scale.set(k, k * 1.8, k);
+    particlePose.updateMatrix();
+    m.setMatrixAt(i, particlePose.matrix);
+  }
+  m.instanceMatrix.needsUpdate = true;
+}
+function gustRibbon(phase) {
+  const verts = [],
+    indices = [];
+  for (let i = 0; i <= 40; i++) {
+    const t = i / 40,
+      a = phase + t * 6.8,
+      waist = Math.sin(t * Math.PI);
+    for (const edge of [-1, 1])
+      verts.push(
+        -2.65 + 5.3 * t,
+        0.82 + 0.65 * Math.sin(a) + edge * 0.12 * waist,
+        Math.cos(a) * 0.73,
+      );
+    if (i) {
+      const n = 2 * i;
+      indices.push(n - 2, n - 1, n, n, n - 1, n + 1);
+    }
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute("position", new T.Float32BufferAttribute(verts, 3));
+  geo.setIndex(indices);
+  return geo;
+}
+const ribbons = [gustRibbon(0), gustRibbon(Math.PI)];
+const windSheen = new T.MeshBasicMaterial({
+  color: 0xb4ffdf,
+  transparent: true,
+  opacity: 0.82,
+  depthWrite: false,
+  side: T.DoubleSide,
+});
+const pearlSkin = new T.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  vertexShader: `varying vec3 N; varying vec3 V; varying vec3 P;
+    void main(){vec4 p=modelViewMatrix*vec4(position,1.);N=normalMatrix*normal;V=-p.xyz;P=position;gl_Position=projectionMatrix*p;}`,
+  fragmentShader: `varying vec3 N; varying vec3 V; varying vec3 P;
+    void main(){float rim=pow(1.-max(0.,dot(normalize(N),normalize(V))),1.6);
+    float band=smoothstep(.91,1.,sin(P.y*19.+P.x*4.+sin(P.z*8.)));
+    vec3 c=mix(vec3(.05,.46,.66),mix(vec3(.31,.97,1.),vec3(.79,.68,1.),P.y*.5+.5),rim);
+    gl_FragColor=vec4(c,.11+.67*rim+.09*band);}`,
+});
 function effectModel(type) {
   const g = new T.Group();
   if (type === "fire") {
-    part(g, "pearl", 0xffd77b, [0, 0, 0], [0.29, 0.29, 0.29]);
-    part(g, "pearl", 0xff6733, [0, 0, 0], [0.43, 0.43, 0.43], 0.46);
-    for (let i = 0; i < 5; i++)
-      part(
-        g,
-        "shard",
-        i % 2 ? 0xff8a35 : 0xffbc54,
-        [0.13 * Math.sin(i * 2), 0.13 * Math.cos(i * 2), 0.28 + i * 0.12],
-        [0.11, 0.11, 0.23 + i * 0.045],
-      );
-  } else if (type === "earth") {
-    hoop(g, 0xe8c777, 0, 0.045, 0, 2.05);
-    for (let i = 0; i < 8; i++) {
+    gleam(g, "pearl", 0xffefae, [0, 0, 0], [0.37, 0.37, 0.48]);
+    halo(g, 0xff7c27, 2.4);
+    for (let i = 0; i < 9; i++) {
       const a = i * 2.4,
-        r = i ? 0.54 + (i % 3) * 0.43 : 0;
-      part(
+        z = 0.15 + i * 0.19;
+      gleam(
         g,
         "shard",
-        i % 2 ? 0xc29a62 : 0x827966,
-        [r * Math.sin(a), 0.36, r * Math.cos(a)],
-        [0.36, 1.3 + (i % 3) * 0.23, 0.42],
-      ).rotation.z = 0.23 * Math.sin(a);
+        i % 2 ? 0xffa222 : 0xf45426,
+        [0.21 * Math.cos(a), 0.21 * Math.sin(a), z],
+        [0.16, 0.16, 0.4 + 0.08 * i],
+      );
+    }
+  } else if (type === "earth") {
+    const teeth = new T.Group();
+    g.add(teeth);
+    g.userData.teeth = teeth;
+    for (let i = 0; i < 11; i++) {
+      const a = i * 2.4,
+        r = i ? 1 + (i % 3) * 0.56 : 0;
+      const spike = part(
+        teeth,
+        "shard",
+        i % 2 ? 0x826342 : 0xa68a5f,
+        [r * Math.sin(a), 0.45, r * Math.cos(a)],
+        [0.48, 1.42 + (i % 3) * 0.33, 0.53],
+      );
+      spike.rotation.z = 0.29 * Math.sin(a);
+      gleam(
+        teeth,
+        "shard",
+        0xffc653,
+        [spike.position.x + 0.13, 1.02, spike.position.z],
+        [0.105, 0.85, 0.16],
+      ).rotation.z = spike.rotation.z;
+      const crack = gleam(
+        g,
+        "shard",
+        0xffbc4e,
+        [1.48 * Math.sin(a), 0.035, 1.48 * Math.cos(a)],
+        [0.085, 0.026, 1.47],
+      );
+      crack.rotation.y = a;
+    }
+    fragments(g, "stone", [0xc8a378, 0x907355, 0xffce65], 24);
+  } else if (type === "wind") {
+    for (let j = 0; j < 3; j++) {
+      const coil = new T.Group();
+      coil.position.set((j - 1) * 0.43, 0.15 + j * 0.18, (j - 1) * 1.35);
+      g.add(coil);
+      for (const r of ribbons) coil.add(new T.Mesh(r, windSheen));
+      gleam(
+        coil,
+        "spike",
+        0xecffde,
+        [2.45, 0.83, 0],
+        [0.26, 0.57, 0.22],
+      ).rotation.z = -Math.PI / 2;
     }
   } else if (type === "bubble") {
-    part(g, "pearl", 0x68cfe3, [0, 0, 0], [1.04, 1.04, 1.04], 0.31);
-    hoop(g, 0xb6fcf2, 0, -0.32, 0, 0.98);
-    part(g, "pearl", 0xe9ffff, [-0.32, 0.6, 0.7], [0.13, 0.074, 0.05]);
-  } else if (type === "wind") {
-    for (let i = 0; i < 4; i++) {
-      const z = (i - 1.5) * 0.59,
-        y = 0.55 + (i % 2) * 0.5;
-      part(
+    g.add(new T.Mesh(forms.pearl, pearlSkin));
+    for (let i = 0; i < 3; i++)
+      gleam(
         g,
-        "shard",
-        i % 2 ? 0xcff8fa : 0x92b8c5,
-        [-0.48, y, z],
-        [1.27, 0.055, 0.085],
+        "pearl",
+        0xf1ffff,
+        [-0.38 + i * 0.075, 0.56 + i * 0.082, 0.68 - i * 0.07],
+        [0.085 - i * 0.02, 0.045, 0.045],
       );
-      part(g, "spike", 0xeafffa, [0.84, y, z], [0.19, 0.34, 0.19]).rotation.z =
-        -Math.PI / 2;
-    }
+    hoop(g, 0x94f7f0, 0, -0.4, 0, 0.93);
   } else {
-    const water = type === "water";
-    hoop(g, water ? 0x80dfe5 : 0xffab49, 0, 0.08, 0, 1);
-    part(
+    const fire = type === "flare",
+      color = fire ? 0xffa039 : 0x70e8f4;
+    const ring = hoop(g, color, 0, 0.07, 0, 1);
+    ring.material = luminous(color);
+    g.userData.ripple = ring;
+    fragments(
       g,
-      water ? "dome" : "stone",
-      water ? 0x68cde5 : 0xff963d,
-      [0, 0.06, 0],
-      [1, 0.72, 1],
-      0.35,
+      fire ? "shard" : "pearl",
+      fire ? [0xfff1ac, 0xffac35, 0xfc602c] : [0x78eafa, 0xc4fbff, 0xb6b1fc],
+      fire ? 32 : 24,
     );
-    for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4;
-      part(
-        g,
-        "shard",
-        water ? 0xd3ffff : 0xffcc76,
-        [Math.sin(a), 0.38, Math.cos(a)],
-        [0.1, 0.22, 0.1],
-      );
-    }
+    g.userData.glow = halo(g, color, 1);
+    if (fire)
+      g.userData.core = gleam(g, "stone", 0xffdf85, [0, 0, 0], [1, 1, 1]);
   }
   return g;
+}
+const hitMaterials = new Map();
+function damageNumber(e) {
+  const key = e.element + e.amount;
+  if (!hitMaterials.has(key)) {
+    const c = document.createElement("canvas");
+    c.width = 96;
+    c.height = 64;
+    const ctx = c.getContext("2d");
+    ctx.font = "bold 44px system-ui";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = "#263b40";
+    ctx.strokeText("−" + e.amount, 48, 31);
+    ctx.fillStyle = {
+      fire: "#ffe29e",
+      earth: "#ffcf8b",
+      water: "#b4fbff",
+      wind: "#c8ffe0",
+    }[e.element];
+    ctx.fillText("−" + e.amount, 48, 31);
+    const texture = new T.CanvasTexture(c);
+    texture.colorSpace = T.SRGBColorSpace;
+    hitMaterials.set(
+      key,
+      new T.SpriteMaterial({
+        map: texture,
+        depthTest: false,
+        depthWrite: false,
+      }),
+    );
+  }
+  const s = new T.Sprite(hitMaterials.get(key));
+  s.renderOrder = 8;
+  return s;
+}
+function releaseEffect(scene, m) {
+  scene.remove(m);
+  m.userData.fragments?.dispose();
 }
 export class ElementView {
   constructor(scene) {
@@ -273,8 +503,8 @@ export class ElementView {
   model(key, type) {
     let m = this.models.get(key);
     if (m?.userData.kind !== type) {
-      if (m) this.scene.remove(m);
-      m = effectModel(type);
+      if (m) releaseEffect(this.scene, m);
+      m = type === "hit" ? damageNumber(key) : effectModel(type);
       m.userData.kind = type;
       this.models.set(key, m);
       this.scene.add(m);
@@ -289,31 +519,51 @@ export class ElementView {
       const m = this.model(e, e.type),
         t = e.age / e.duration;
       m.position.set(e.x, e.y, e.z);
-      if (e.type === "fire") {
+      if (e.type === "hit") {
+        m.position.y += 0.4 + 1.05 * t;
+        const k = (1 + 0.18 * Math.sin(t * Math.PI)) * Math.min(1, (1 - t) * 5);
+        m.scale.set(1.4 * k, 0.93 * k, 1);
+      } else if (e.type === "fire") {
         const p = flamePosition(e, e.age);
         m.position.set(p.x, p.y, p.z);
         m.rotation.y = Math.atan2(1.65 - e.x, 7.1 - e.z);
         m.rotation.z = e.age * 9;
       } else if (e.type === "earth") {
         m.position.y = 0;
-        m.scale.y =
-          e.age < 0.19
-            ? 0.035
-            : Math.max(
-                0.035,
-                Math.sin((Math.PI * (e.age - 0.19)) / (e.duration - 0.19)) **
-                  0.55,
-              );
-      } else if (e.type === "wind") {
-        m.position.y = 0.2;
-        m.position.x += e.direction * (t - 0.5) * 4;
-        m.rotation.y = e.direction === 1 ? 0 : Math.PI;
-        m.scale.setScalar(0.21 + 0.86 * Math.sin(t * Math.PI));
-      } else {
-        if (e.type === "water") m.position.y = 0.1;
-        m.scale.setScalar(
-          0.22 + (e.type === "water" ? 2.22 : 1.5) * Math.sin(t * Math.PI),
+        const rise = Math.max(
+          0,
+          (e.age - spells.earth.delay) / (e.duration - spells.earth.delay),
         );
+        m.userData.teeth.scale.y = Math.max(
+          0.015,
+          Math.min(1, rise * 13, (1 - rise) * 3),
+        );
+        scatter(m, rise, spells.earth.radius, 2.8, 0.16);
+      } else if (e.type === "wind") {
+        m.position.y = 0.15;
+        m.position.x += e.direction * (t - 0.5) * 6.4;
+        m.rotation.y = e.direction === 1 ? 0 : Math.PI;
+        m.scale.set(
+          1.05,
+          0.25 + 0.9 * Math.sin(t * Math.PI),
+          0.85 + 0.3 * Math.sin(t * Math.PI),
+        );
+      } else {
+        const fire = e.type === "flare",
+          cast = e.type === "water";
+        if (cast) m.position.y = 0.09;
+        const radius = fire
+          ? spells.fire.radius
+          : cast
+            ? spells.water.radius
+            : 1.4;
+        const ring = m.userData.ripple;
+        ring.scale.setScalar(0.16 + radius * (1 - (1 - t) ** 2));
+        ring.scale.z *= Math.max(0.13, 1 - t);
+        scatter(m, t, radius, fire ? 2.3 : 1.75, fire ? 0.115 : 0.1);
+        const glow = (fire ? 4 : 3) * Math.max(0.01, 1 - t);
+        m.userData.glow.scale.set(glow, glow, 1);
+        if (fire) m.userData.core.scale.setScalar(0.015 + 1.14 * (1 - t) ** 2);
       }
     }
     if (sim.elements)
@@ -327,7 +577,7 @@ export class ElementView {
         }
     for (const [k, m] of this.models)
       if (!live.has(k)) {
-        this.scene.remove(m);
+        releaseEffect(this.scene, m);
         this.models.delete(k);
       }
   }

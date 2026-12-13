@@ -835,19 +835,19 @@ $("help").onclick = () => {
     );
     row(
       "Fireball · open palm",
-      "Aim at a spirit and hold an open palm still for half a second. The fireball bursts on contact and deals two damage nearby.",
+      "Aim at a spirit and hold an open palm still for a quarter second. The fireball bursts on contact for four damage across a three-meter radius.",
     );
     row(
       "Faultline · fist",
-      "Close your fist over a target and hold for half a second. A ring of stone spires erupts, launching ground enemies and dealing three damage.",
+      "Close your fist over a target for a quarter second. Stone spires erupt almost immediately and deal five damage to grounded spirits.",
     );
     row(
       "Tide Pearl · two-finger sweep",
-      "Hold up your index and middle fingers and curl the others. Start over a target and sweep sideways. The pearl lifts nearby spirits for two seconds, then pops for one damage.",
+      "Hold up your index and middle fingers and curl the others. Start over a target and sweep sideways. The pearl deals two damage on capture, lifts survivors, and pops for two more after 1.4 seconds.",
     );
     row(
       "Crosswind · open-palm swipe",
-      "Start over the spirits you want to move. Swipe an open palm left or right to shove the group that way. Begin moving promptly and relax your hand between casts.",
+      "Start over the spirits you want to move. Swipe an open palm left or right to deal two damage and throw the group across the arena. Begin moving promptly and relax your hand between casts.",
     );
     row(
       "Mouse and touch",

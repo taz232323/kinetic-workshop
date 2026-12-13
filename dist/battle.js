@@ -128,7 +128,7 @@ export function advanceBattle(sim, dt) {
         Math.max(-2.2, Math.min(2.2, (altitude - bot.position.y) * 3.5)) +
         9.81 * dt;
       lane +=
-        (bot.variant === "kite" ? 1.42 : 0.42) * Math.sin(bot.stride * 0.28);
+        (bot.variant === "kite" ? 1.05 : 0.42) * Math.sin(bot.stride * 0.28);
     } else if (bot.variant === "bell") {
       lane += 0.68 * Math.sin(bot.stride * 0.46);
     } else if (bot.variant === "viper") {

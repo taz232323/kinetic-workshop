@@ -2,25 +2,37 @@
 export const spells = {
   fire: {
     name: "Fireball",
-    cooldown: 0.65,
+    cooldown: 0.32,
+    radius: 3.1,
+    damage: 4,
+    speed: 40,
     color: "#db6841",
     gesture: "Steady open palm",
   },
   earth: {
     name: "Faultline",
-    cooldown: 1.45,
+    cooldown: 0.78,
+    radius: 3.25,
+    damage: 5,
+    delay: 0.065,
     color: "#978144",
     gesture: "Hold a fist",
   },
   water: {
     name: "Tide Pearl",
-    cooldown: 2.5,
+    cooldown: 1.15,
+    radius: 3.4,
+    damage: 2,
+    popDamage: 2,
+    trapTime: 1.4,
     color: "#348dad",
     gesture: "Sweep two fingers",
   },
   wind: {
     name: "Crosswind",
-    cooldown: 0.9,
+    cooldown: 0.48,
+    radius: 4.1,
+    damage: 2,
     color: "#788cb3",
     gesture: "Sweep an open palm",
   },
@@ -29,7 +41,7 @@ export const spirits = {
   kiln: {
     name: "Kiln Moth",
     health: 2,
-    speed: 1.34,
+    speed: 0.91,
     gateDamage: 1,
     scale: 1,
     color: 0xf1753c,
@@ -39,7 +51,7 @@ export const spirits = {
   bell: {
     name: "Tidebell",
     health: 3,
-    speed: 0.95,
+    speed: 0.65,
     gateDamage: 1,
     scale: 1,
     color: 0x44b6d0,
@@ -48,7 +60,7 @@ export const spirits = {
   hart: {
     name: "Geode Hart",
     health: 5,
-    speed: 0.78,
+    speed: 0.53,
     gateDamage: 2,
     scale: 1,
     color: 0x9a82c8,
@@ -57,7 +69,7 @@ export const spirits = {
   kite: {
     name: "Gale Kite",
     health: 2,
-    speed: 1.48,
+    speed: 1.0,
     gateDamage: 1,
     scale: 1,
     color: 0x94d7ae,
@@ -90,8 +102,8 @@ export class ElementGesture {
     if (
       pose !== "fist" &&
       now - this.since <= 670 &&
-      now - this.since >= 75 &&
-      Math.abs(dx) >= 0.105 &&
+      now - this.since >= 60 &&
+      Math.abs(dx) >= 0.085 &&
       Math.abs(dx) > Math.abs(dy) * 1.45
     )
       type = pose === "pair" ? "water" : "wind";
@@ -99,7 +111,7 @@ export class ElementGesture {
       this.still = { ...p };
       this.steadySince = now;
     }
-    if (!type && pose !== "pair" && now - this.steadySince >= 480)
+    if (!type && pose !== "pair" && now - this.steadySince >= 240)
       type = pose === "fist" ? "earth" : "fire";
     if (!type && now - this.since > 670) {
       this.origin = { ...p };
@@ -140,7 +152,10 @@ export function castElement(sim, type, point, direction = 1) {
     applied: false,
     duration:
       type === "fire"
-        ? Math.max(0.12, Math.hypot(x - 1.65, y - 1.85, z - 7.1) / 22)
+        ? Math.max(
+            0.085,
+            Math.hypot(x - 1.65, y - 1.85, z - 7.1) / spells.fire.speed,
+          )
         : type === "earth"
           ? 0.82
           : type === "water"
@@ -157,17 +172,32 @@ export function flamePosition(e, t) {
     z: 7.1 + (e.z - 7.1) * u,
   };
 }
+function strike(sim, body, element, amount = spells[element].damage) {
+  const { x, y, z } = body.position;
+  sim.elements.effects.push({
+    type: "hit",
+    element,
+    amount,
+    x,
+    y: y + 0.85,
+    z,
+    age: 0,
+    duration: 0.61,
+    applied: true,
+  });
+  sim.damageRunner(body, amount);
+}
 function fireImpact(sim, e, p) {
   e.type = "flare";
-  Object.assign(e, p, { age: 0, duration: 0.38, applied: true });
+  Object.assign(e, p, { age: 0, duration: 0.46, applied: true });
   for (const b of sim.parts.filter(
     (b) => b.kind === "runner" && b.health > 0,
   )) {
     if (
       Math.hypot(b.position.x - p.x, b.position.y - p.y, b.position.z - p.z) <
-      2.05
+      spells.fire.radius
     )
-      sim.damageRunner(b, 2);
+      strike(sim, b, "fire");
   }
 }
 export function advanceElements(sim, dt) {
@@ -179,7 +209,17 @@ export function advanceElements(sim, dt) {
     if (b.pearl > 0) {
       b.pearl = Math.max(0, b.pearl - dt);
       if (!b.pearl) {
-        sim.damageRunner(b, 1);
+        const { x, y, z } = b.position;
+        state.effects.push({
+          type: "spray",
+          x,
+          y,
+          z,
+          age: 0,
+          duration: 0.38,
+          applied: true,
+        });
+        strike(sim, b, "water", spells.water.popDamage);
         continue;
       }
       b.wakeUp();
@@ -207,29 +247,37 @@ export function advanceElements(sim, dt) {
         fireImpact(sim, e, p);
       continue;
     }
-    if (e.applied || (e.type === "earth" && e.age < 0.19)) continue;
+    if (e.applied || (e.type === "earth" && e.age < spells.earth.delay))
+      continue;
     e.applied = true;
     for (const b of enemies) {
       if (!b.health) continue;
       const r = Math.hypot(b.position.x - e.x, b.position.z - e.z);
-      if (e.type === "earth" && r <= 2.3 && b.position.y < 1.85) {
-        sim.damageRunner(b, 3);
+      if (
+        e.type === "earth" &&
+        r <= spells.earth.radius &&
+        b.position.y < 1.85
+      ) {
+        strike(sim, b, "earth");
         b.wakeUp();
-        b.velocity.y = 4.9;
-        b.stun = 0.76;
-      } else if (e.type === "water" && r <= 2.45) {
-        b.pearl = 2.1;
+        b.velocity.y = 6.2;
+        b.stun = 1.0;
+      } else if (e.type === "water" && r <= spells.water.radius && !b.pearl) {
+        strike(sim, b, "water");
+        if (!b.health) continue;
+        b.pearl = spells.water.trapTime;
         b.wakeUp();
         b.velocity.set(0, 1.7, 0);
-      } else if (e.type === "wind" && r <= 3.1) {
+      } else if (e.type === "wind" && r <= spells.wind.radius) {
         b.wakeUp();
-        b.velocity.x = 6.3 * e.direction;
+        strike(sim, b, "wind");
+        b.velocity.x = 9.4 * e.direction;
         b.velocity.z *= 0.25;
         b.lane = Math.max(
           -4.8,
-          Math.min(4.8, b.position.x + 3.4 * e.direction),
+          Math.min(4.8, b.position.x + 4.6 * e.direction),
         );
-        b.stun = 0.58;
+        b.stun = 0.83;
       }
     }
   }
