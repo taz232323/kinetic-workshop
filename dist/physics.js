@@ -1,0 +1,463 @@
+const { Engine, Bodies, Body, Composite, Constraint, Query, Vector, Events } =
+  Matter;
+export const floorY = 320;
+export const catalog = {
+  dummy: { name: "Dummy" },
+  crate: { name: "Crate", w: 44, h: 44 },
+  beam: { name: "Beam", w: 135, h: 16 },
+  ball: { name: "Ball", r: 23 },
+  barrel: { name: "Drum", w: 37, h: 49 },
+  domino: { name: "Domino", w: 9, h: 64 },
+};
+export const scenes = {
+  wreck: {
+    title: "Wreck Room",
+    menu: "Tower yard",
+    goal: "Drop the roof",
+    setup(s) {
+      const x = s.width * 0.7;
+      s.dummy(s.width * 0.25, 147, true);
+      s.part("ball", s.width * 0.43, floorY - 23);
+      let y = floorY;
+      for (let i = 0; i < 3; i++) {
+        for (const dx of [-55, 55])
+          s.piece("pillar", x + dx, y - 26, { w: 21, h: 52 });
+        y -= 52;
+        s.piece(
+          "beam",
+          x,
+          y - 8,
+          { w: 151, h: 16 },
+          { target: i === 2 ? "roof" : null },
+        );
+        y -= 16;
+      }
+      s.part("crate", x - 27, y - 22);
+      s.part("crate", x + 21, y - 22);
+      s.part("crate", s.width * 0.91, floorY - 22);
+    },
+  },
+  domino: {
+    title: "Chain Reaction",
+    menu: "Domino run",
+    goal: "Tip every domino",
+    setup(s) {
+      s.dummy(s.width * 0.15, 146, true);
+      const start = s.width * 0.32,
+        dx = Math.min(33, s.width * 0.056);
+      for (let i = 0; i < 10; i++)
+        s.piece(
+          "domino",
+          start + i * dx,
+          floorY - 32,
+          { w: 9, h: 64 },
+          { target: "domino", shade: i % 3 },
+        );
+      s.part("ball", s.width * 0.22, floorY - 23);
+    },
+  },
+  moon: {
+    title: "Moon Bounce",
+    menu: "Low-gravity yard",
+    goal: "Bounce a ball to the moon line",
+    gravity: 0.25,
+    setup(s) {
+      s.dummy(s.width * 0.21, 145, true);
+      s.part("ball", s.width * 0.41, floorY - 23);
+      for (let i = 0; i < 3; i++)
+        s.part("crate", s.width * 0.7 + i * 45, floorY - 22);
+      for (let i = 0; i < 2; i++)
+        s.part("crate", s.width * 0.7 + 22 + i * 45, floorY - 66);
+      s.part("barrel", s.width * 0.7 + 45, floorY - 112);
+    },
+  },
+  empty: {
+    title: "Open Workshop",
+    menu: "Empty workshop",
+    goal: "Free build",
+    setup() {},
+  },
+};
+export class Sandbox {
+  constructor(width, feedback) {
+    this.engine = Engine.create({
+      positionIterations: 10,
+      velocityIterations: 8,
+      constraintIterations: 5,
+    });
+    this.width = width;
+    this.feedback = feedback;
+    this.cooldown = 0;
+    Events.on(this.engine, "beforeUpdate", () => {
+      for (const joint of Composite.allConstraints(this.engine.world)) {
+        if (!joint.swing) continue;
+        const a = joint.bodyA,
+          b = joint.bodyB;
+        const delta = b.angle - a.angle - joint.rest;
+        const rel = Math.atan2(Math.sin(delta), Math.cos(delta)),
+          beyond = rel - Math.max(-joint.swing, Math.min(joint.swing, rel));
+        if (Math.abs(beyond) < 0.001) continue;
+        const correction = Math.max(
+            -0.19,
+            Math.min(
+              0.19,
+              beyond * 0.23 + (b.angularVelocity - a.angularVelocity) * 0.2,
+            ),
+          ),
+          share = a.inverseInertia / (a.inverseInertia + b.inverseInertia);
+        Body.setAngularVelocity(a, a.angularVelocity + correction * share);
+        Body.setAngularVelocity(
+          b,
+          b.angularVelocity - correction * (1 - share),
+        );
+      }
+    });
+    Events.on(this.engine, "collisionStart", (e) => {
+      for (const { bodyA: a, bodyB: b } of e.pairs) {
+        const speed = Vector.magnitude(
+          Vector.sub(Body.getVelocity(a), Body.getVelocity(b)),
+        );
+        const target = this.marked;
+        if (
+          target &&
+          !this.won &&
+          this.armed &&
+          (a === target || b === target)
+        ) {
+          const other = a === target ? b : a;
+          if (
+            !other.isStatic &&
+            other !== this.drag?.bodyB &&
+            target !== this.drag?.bodyB &&
+            (!target.plugin.art.group ||
+              other.plugin.art.group !== target.plugin.art.group) &&
+            speed > 3
+          ) {
+            this.won = true;
+            this.feedback("win", target.position, 1);
+          }
+        }
+        if (speed > 4.5) {
+          const hit = a.isStatic ? b : a;
+          this.feedback("impact", hit.position, speed);
+        }
+      }
+    });
+  }
+  get bodies() {
+    return Composite.allBodies(this.engine.world).filter((b) => !b.isStatic);
+  }
+  clear() {
+    this.release();
+    Composite.clear(this.engine.world, false);
+    Engine.clear(this.engine);
+    this.gantry = null;
+    this.tether = null;
+    this.marked = null;
+    this.won = false;
+    this.armed = false;
+    this.tipped = new Set();
+    this.cooldown = 0;
+    const walls = [
+      Bodies.rectangle(this.width / 2, floorY + 35, this.width + 200, 70),
+      Bodies.rectangle(-30, -180, 60, 1100),
+      Bodies.rectangle(this.width + 30, -180, 60, 1100),
+      Bodies.rectangle(this.width / 2, -380, this.width + 80, 50),
+    ];
+    for (const b of walls) {
+      Body.setStatic(b, true);
+      b.friction = 0.85;
+    }
+    Composite.add(this.engine.world, walls);
+  }
+  reset(key) {
+    this.clear();
+    this.key = key;
+    this.engine.gravity.y = scenes[key].gravity || 1;
+    scenes[key].setup(this);
+  }
+  piece(kind, x, y, size, extra = {}) {
+    const art = { kind, ...size, ...extra };
+    const opts = {
+      label: kind,
+      friction: kind === "domino" ? 0.38 : 0.65,
+      frictionStatic: 1.1,
+      frictionAir: 0.006,
+      restitution: kind === "ball" ? 0.79 : 0.07,
+      density: kind === "beam" ? 0.0017 : 0.0013,
+      plugin: { art },
+    };
+    if (extra.group) opts.collisionFilter = { group: extra.group };
+    const b = size.r
+      ? Bodies.circle(x, y, size.r, opts, 40)
+      : Bodies.rectangle(x, y, size.w, size.h, {
+          ...opts,
+          chamfer: {
+            radius:
+              kind === "limb" ? size.w * 0.42 : Math.min(3, size.w * 0.12),
+          },
+        });
+    if (kind === "domino") Body.setInertia(b, b.inertia * 0.25);
+    Composite.add(this.engine.world, b);
+    return b;
+  }
+  part(kind, x, y) {
+    if (kind === "dummy") return this.dummy(x, y);
+    const { w, h, r } = catalog[kind];
+    return this.piece(kind, x, y, r ? { r } : { w, h });
+  }
+  link(a, b, pointA, pointB, opts = {}) {
+    const c = Constraint.create({
+      bodyA: a,
+      bodyB: b,
+      pointA,
+      pointB,
+      length: 0,
+      stiffness: 0.86,
+      damping: 0.12,
+      ...opts,
+    });
+    if (
+      a &&
+      b &&
+      a.plugin.art.group &&
+      a.plugin.art.group === b.plugin.art.group
+    ) {
+      c.rest = b.angle - a.angle;
+      c.swing = { head: 0.58, hip: 0.48 }[b.label] || 1.85;
+    }
+    Composite.add(this.engine.world, c);
+    return c;
+  }
+  dummy(x, y, hanging = false) {
+    const group = Body.nextGroup(true);
+    const piece = (k, dx, dy, size, extra) =>
+      this.piece(k, x + dx, y + dy, size, { group, ...extra });
+    const torso = piece("torso", 0, 0, { w: 37, h: 51 }),
+      hip = piece("hip", 0, 34, { w: 34, h: 20 }),
+      head = piece("head", 0, -49, { r: 19 });
+    this.link(torso, head, { x: 0, y: -22 }, { x: 0, y: 16 });
+    this.link(torso, hip, { x: 0, y: 22 }, { x: 0, y: -9 });
+    for (const side of [-1, 1]) {
+      const limb = (ax, ay, bx, by, w, type) => {
+        const h = Math.hypot(bx - ax, by - ay),
+          b = piece(
+            "limb",
+            (ax + bx) / 2,
+            (ay + by) / 2,
+            { w, h: h + 6 },
+            { type, side },
+          );
+        Body.setAngle(b, Math.atan2(ay - by, ax - bx) + Math.PI / 2);
+        return b;
+      };
+      const chain = (root, anchor, points, widths, types) => {
+        let parent = root,
+          pin = anchor;
+        for (let i = 0; i < widths.length; i++) {
+          const [a, b] = points.slice(i, i + 2);
+          const child = limb(...a, ...b, widths[i], types[i]);
+          const half = (child.plugin.art.h - 6) / 2;
+          const off = (cy) => Vector.rotate({ x: 0, y: cy }, child.angle);
+          this.link(parent, child, pin, off(-half));
+          parent = child;
+          pin = off(half);
+        }
+      };
+      chain(
+        torso,
+        { x: side * 16, y: -15 },
+        [
+          [side * 16, -15],
+          [side * 33, 6],
+          [side * 50, 17],
+        ],
+        [13, 12],
+        ["arm", "glove"],
+      );
+      chain(
+        hip,
+        { x: side * 10, y: 7 },
+        [
+          [side * 10, 41],
+          [side * 19, 68],
+          [side * 26, 96],
+        ],
+        [17, 15],
+        ["thigh", "boot"],
+      );
+    }
+    if (hanging) {
+      this.gantry = { x, y: 48 };
+      this.tether = this.link(
+        null,
+        torso,
+        { x, y: 48 },
+        { x: 0, y: -22 },
+        { length: y - 70, stiffness: 0.92, label: "hoist" },
+      );
+    }
+    return torso;
+  }
+  hit(p) {
+    return Query.point(this.bodies, p).at(-1);
+  }
+  grab(p) {
+    const b = this.hit(p);
+    if (!b) return false;
+    this.release();
+    this.armed = true;
+    if (
+      b.plugin.art.group &&
+      this.tether &&
+      this.tether.bodyB.plugin.art.group === b.plugin.art.group
+    ) {
+      Composite.remove(this.engine.world, this.tether);
+      this.tether = null;
+    }
+    this.drag = this.link(null, b, { ...p }, Vector.sub(p, b.position), {
+      stiffness: 0.21,
+      damping: 0.28,
+      label: "grab",
+    });
+    return true;
+  }
+  move(p) {
+    if (this.drag) this.drag.pointA = { ...p };
+  }
+  release() {
+    if (this.drag) {
+      Composite.remove(this.engine.world, this.drag);
+      this.drag = null;
+    }
+  }
+  flick(a, b, dt, now) {
+    if (this.drag || now < this.cooldown || dt < 1 || dt > 110) return;
+    const delta = Vector.sub(b, a),
+      distance = Vector.magnitude(delta),
+      speed = distance / dt;
+    if (speed < 0.47 || distance < 3) return;
+    const steps = Math.min(90, Math.ceil(distance / 4));
+    for (let i = 1; i <= steps; i++) {
+      const p = Vector.add(a, Vector.mult(delta, i / steps)),
+        obj = this.hit(p);
+      if (!obj) continue;
+      const v = Vector.mult(Vector.normalise(delta), Math.min(21, speed * 9));
+      Body.setVelocity(obj, Vector.add(Vector.mult(obj.velocity, 0.45), v));
+      Body.setAngularVelocity(
+        obj,
+        Math.max(
+          -0.34,
+          Math.min(
+            0.34,
+            (Vector.cross(Vector.sub(p, obj.position), v) * obj.mass * 0.45) /
+              obj.inertia,
+          ),
+        ),
+      );
+      this.cooldown = now + 200;
+      this.armed = true;
+      this.feedback("flick", p, speed);
+      return true;
+    }
+  }
+  step() {
+    Engine.update(this.engine, 1000 / 120);
+    if (!this.armed || this.won || this.marked) return;
+    const bodies = this.bodies;
+    let win = false;
+    if (this.key === "wreck")
+      win = bodies.some(
+        (b) => b.plugin.art.target === "roof" && b.position.y > floorY - 70,
+      );
+    if (this.key === "domino") {
+      const targets = bodies.filter((b) => b.plugin.art.target === "domino");
+      for (const b of targets)
+        if (Math.abs(Math.sin(b.angle)) > 0.68) this.tipped.add(b.id);
+      win = targets.length > 0 && this.tipped.size >= targets.length;
+    }
+    if (this.key === "moon")
+      win = bodies.some((b) => b.label === "ball" && b.position.y < 65);
+    if (win) {
+      this.won = true;
+      this.feedback("win", { x: this.width * 0.58, y: 120 }, 1);
+    }
+  }
+  snapshot() {
+    const bs = this.bodies;
+    return {
+      version: 1,
+      width: this.width,
+      key: this.key,
+      gantry: this.gantry,
+      won: this.won,
+      armed: this.armed,
+      tipped: bs
+        .map((body, index) => (this.tipped.has(body.id) ? index : -1))
+        .filter((i) => i >= 0),
+      marked: bs.indexOf(this.marked),
+      bodies: bs.map((b) => ({
+        art: b.plugin.art,
+        x: b.position.x,
+        y: b.position.y,
+        a: b.angle,
+        v: { ...b.velocity },
+        spin: b.angularVelocity,
+      })),
+      links: Composite.allConstraints(this.engine.world)
+        .filter((c) => c !== this.drag)
+        .map((c) => ({
+          a: bs.indexOf(c.bodyA),
+          b: bs.indexOf(c.bodyB),
+          pa: Vector.rotate(c.pointA, c.bodyA ? c.bodyA.angle - c.angleA : 0),
+          pb: Vector.rotate(c.pointB, c.bodyB ? c.bodyB.angle - c.angleB : 0),
+          len: c.length,
+          stiff: c.stiffness,
+          label: c.label,
+          rest: c.rest,
+        })),
+    };
+  }
+  restore(data) {
+    this.width = data.width;
+    this.clear();
+    this.key = data.key;
+    this.gantry = data.gantry;
+    this.won = data.won;
+    this.armed = Boolean(data.armed);
+    this.engine.gravity.y = scenes[this.key].gravity || 1;
+    const groups = new Map();
+    const bs = data.bodies.map(({ art, x, y, a, v, spin }) => {
+      let extra = { ...art };
+      if (art.group) {
+        if (!groups.has(art.group)) groups.set(art.group, Body.nextGroup(true));
+        extra.group = groups.get(art.group);
+      }
+      const b = this.piece(
+        art.kind,
+        x,
+        y,
+        art.r ? { r: art.r } : { w: art.w, h: art.h },
+        extra,
+      );
+      Body.setAngle(b, a);
+      Body.setVelocity(b, v);
+      Body.setAngularVelocity(b, spin);
+      return b;
+    });
+    this.marked = bs[data.marked] || null;
+    for (const index of data.tipped || [])
+      if (bs[index]) this.tipped.add(bs[index].id);
+    for (const c of data.links) {
+      const link = this.link(
+        bs[c.a],
+        bs[c.b],
+        { ...c.pa },
+        { ...c.pb },
+        { length: c.len, stiffness: c.stiff, label: c.label },
+      );
+      if (c.rest !== undefined) link.rest = c.rest;
+      if (c.label === "hoist") this.tether = link;
+    }
+  }
+}

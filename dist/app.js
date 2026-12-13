@@ -1,0 +1,691 @@
+import { Sandbox, scenes, catalog, floorY } from "./physics.js";
+import { thumbnail, renderWorld } from "./art.js";
+import { startHands } from "./hands.js";
+const $ = (id) => document.getElementById(id),
+  canvas = $("world"),
+  ctx = canvas.getContext("2d");
+const icons = {
+  tools: "M5 20l9-9a5 5 0 0 0 6-7l-4 4-3-3 4-4a5 5 0 0 0-6 7l-9 9z",
+  hand: "M8 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6c0 4-2 7-6 7h-1c-2 0-4-1-5-3l-4-6c-1-2 1-3 2-2l3 3",
+  layers: "m3 8 9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5",
+  save: "M4 3h13l3 3v15H4z M8 3v6h8V3 M8 21v-8h8v8",
+  box: "m3 7 9-4 9 4v11l-9 4-9-4z M3 7l9 4 9-4 M12 11v11 M7 5l9 4",
+  pause: "M8 5v14 M16 5v14",
+  play: "m7 4 13 8-13 8z",
+  reset: "M4 10a8 8 0 1 1 2 8 M4 4v6h6",
+  muted: "M3 10h4l5-5v14l-5-5H3z M16 10l5 5 M21 10l-5 5",
+  sound: "M3 10h4l5-5v14l-5-5H3z M16 8q4 4 0 8 M19 5q7 7 0 14",
+};
+function icon(n) {
+  return (
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+    icons[n] +
+    '"/></svg>'
+  );
+}
+document
+  .querySelectorAll("[data-icon]")
+  .forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
+const normalWidth = () => (innerWidth < 650 ? 490 : 1000);
+let editTool = null,
+  paused = false,
+  slow = false,
+  selection = null,
+  angle = 0,
+  camera = false,
+  stopCamera = null,
+  pointer = null,
+  pointerId = null,
+  swiping = false,
+  last = null,
+  pinched = false,
+  handTime = 0,
+  toastId,
+  fx = [],
+  savedScene = null,
+  sound = false,
+  audio,
+  lastNote = 0,
+  view,
+  activeName = "",
+  holdOwner = null;
+const world = new Sandbox(normalWidth(), effect);
+function toast(text, time = 1900) {
+  clearTimeout(toastId);
+  $("toast").textContent = text;
+  $("toast").classList.add("show");
+  toastId = setTimeout(() => $("toast").classList.remove("show"), time);
+}
+function effect(kind, p, speed) {
+  const now = performance.now();
+  if (kind === "win") toast("Challenge complete!", 3400);
+  if (kind === "win" || kind === "flick" || speed > 8) {
+    const n = kind === "win" ? 85 : 6;
+    for (let i = 0; i < n && fx.length < 180; i++)
+      fx.push({
+        x: p.x,
+        y: p.y,
+        vx: (Math.random() - 0.5) * (kind === "win" ? 440 : 120),
+        vy: -Math.random() * 210,
+        life: kind === "win" ? 1.8 : 0.45,
+        size: 2 + Math.random() * 4,
+        color: ["#dd703f", "#e5b13a", "#628ca0"][i % 3],
+      });
+  }
+  if (!sound || !audio || now - lastNote < 65) return;
+  lastNote = now;
+  const osc = audio.createOscillator(),
+    gain = audio.createGain(),
+    at = audio.currentTime;
+  osc.type = kind === "win" ? "sine" : "triangle";
+  osc.frequency.setValueAtTime(
+    kind === "win" ? 380 : Math.min(240, 55 + speed * 7),
+    at,
+  );
+  osc.frequency.exponentialRampToValueAtTime(
+    kind === "win" ? 720 : 45,
+    at + 0.13,
+  );
+  gain.gain.setValueAtTime(0.065, at);
+  gain.gain.exponentialRampToValueAtTime(0.001, at + 0.16);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(at);
+  osc.stop(at + 0.17);
+}
+function fit() {
+  const r = canvas.getBoundingClientRect(),
+    dpr = Math.min(2, devicePixelRatio || 1);
+  canvas.width = Math.round(r.width * dpr);
+  canvas.height = Math.round(r.height * dpr);
+  const scale = Math.min(
+      r.width / world.width,
+      r.height / (innerWidth < 650 ? 385 : 358),
+    ),
+    ox = (r.width - world.width * scale) / 2,
+    oy = r.height - 32 * scale - floorY * scale;
+  view = {
+    scale,
+    ox,
+    oy,
+    dpr,
+    left: -ox / scale,
+    right: (r.width - ox) / scale,
+    top: -oy / scale,
+    bottom: (r.height - oy) / scale,
+  };
+}
+new ResizeObserver(fit).observe(canvas);
+function coord(x, y) {
+  return { x: (x - view.ox) / view.scale, y: (y - view.oy) / view.scale };
+}
+function loc(e) {
+  const r = canvas.getBoundingClientRect();
+  return coord(e.clientX - r.left, e.clientY - r.top);
+}
+function sync() {
+  const title = activeName || scenes[world.key].title;
+  $("title").textContent = title;
+  $("scene").value = world.key;
+  $("goal").textContent = world.won
+    ? "Challenge complete ✓"
+    : scenes[world.key].goal;
+  $("live").textContent = paused ? "PAUSED" : "LIVE";
+  $("live").parentElement.classList.toggle("paused", paused);
+  $("pause").innerHTML = icon(paused ? "play" : "pause");
+  $("pause").setAttribute(
+    "aria-label",
+    paused ? "Resume simulation" : "Pause simulation",
+  );
+  $("slow").textContent = slow ? "¼×" : "1×";
+  $("slow").classList.toggle("active", slow);
+  $("slow").setAttribute("aria-pressed", slow);
+  $("audio").innerHTML = icon(sound ? "sound" : "muted");
+  $("audio").setAttribute("aria-label", sound ? "Mute sound" : "Enable sound");
+  $("reset").innerHTML = icon("reset");
+}
+for (const [key, s] of Object.entries(scenes))
+  $("scene").add(new Option(s.menu, key));
+function cancelHold() {
+  world.release();
+  holdOwner = null;
+  swiping = false;
+  last = null;
+  pinched = false;
+}
+function select(k) {
+  editTool = null;
+  selection = k;
+  angle = 0;
+  document.querySelectorAll(".part").forEach((b) => {
+    const on = b.dataset.kind === k;
+    b.classList.toggle("selected", on);
+    b.setAttribute("aria-pressed", on);
+  });
+  canvas.style.cursor = k ? "crosshair" : "";
+  if (k)
+    toast(
+      "Place " + catalog[k].name + " • Q / E to rotate • Esc to cancel",
+      2300,
+    );
+}
+function startScene(key, snapshot = null, name = "") {
+  cancelHold();
+  select(null);
+  fx = [];
+  activeName = name;
+  savedScene = snapshot;
+  paused = Boolean(snapshot?.paused);
+  world.width = normalWidth();
+  snapshot ? world.restore(snapshot) : world.reset(key);
+  fit();
+  sync();
+}
+function place(p) {
+  if (editTool) {
+    const b = world.hit(p);
+    if (!b) {
+      toast("Choose a piece in the yard");
+      return true;
+    }
+    if (editTool === "target") {
+      world.marked = b;
+      world.won = false;
+      world.armed = true;
+      toast("Target marked. Hit it with another moving piece!");
+    }
+    if (editTool === "turn") {
+      if (b.plugin.art.group) {
+        toast("Choose a building piece to rotate");
+        return true;
+      }
+      Matter.Body.rotate(b, Math.PI / 12);
+      Matter.Body.setAngularVelocity(b, 0);
+      toast("Rotated 15°");
+    }
+    if (editTool === "remove") {
+      const group = b.plugin.art.group;
+      const remove = group
+        ? world.bodies.filter((item) => item.plugin.art.group === group)
+        : [b];
+      for (const link of Matter.Composite.allConstraints(world.engine.world)) {
+        if (remove.includes(link.bodyA) || remove.includes(link.bodyB)) {
+          Matter.Composite.remove(world.engine.world, link);
+          if (link === world.tether) world.tether = null;
+        }
+      }
+      for (const item of remove) {
+        if (item === world.marked) world.marked = null;
+        Matter.Composite.remove(world.engine.world, item);
+      }
+      toast("Part removed");
+    }
+    editTool = null;
+    canvas.style.cursor = "";
+    return true;
+  }
+  if (!selection) return false;
+  const k = selection;
+  if (world.bodies.length + (k === "dummy" ? 11 : 1) > 220) {
+    toast("Parts limit reached. Save this build or open a new workshop.");
+    return true;
+  }
+  const b = world.part(
+    k,
+    Math.max(20, Math.min(world.width - 20, p.x)),
+    Math.min(floorY - (catalog[k].r || catalog[k].h / 2 || 100), p.y),
+  );
+  if (k !== "dummy") {
+    Matter.Body.setAngle(b, angle);
+    if (b.bounds.max.y > floorY)
+      Matter.Body.translate(b, { x: 0, y: floorY - b.bounds.max.y });
+  }
+  world.armed = true;
+  select(null);
+  return true;
+}
+for (const [k, part] of Object.entries(catalog)) {
+  const b = document.createElement("button");
+  b.className = "part";
+  b.dataset.kind = k;
+  b.title = "Place " + part.name;
+  b.setAttribute("aria-pressed", "false");
+  const img = document.createElement("canvas");
+  thumbnail(img, k);
+  b.append(img, document.createTextNode(part.name));
+  b.onclick = () => select(selection === k ? null : k);
+  $("parts").append(b);
+}
+let throwSamples = [];
+function releaseThrow(now) {
+  const recent = throwSamples.filter((s) => now - s.t < 105);
+  if (!paused && world.drag && recent.length > 1) {
+    const first = recent[0],
+      end = recent.at(-1),
+      elapsed = end.t - first.t;
+    if (elapsed >= 8 && now - end.t < 65) {
+      const v = Matter.Vector.mult(
+        Matter.Vector.sub(end.p, first.p),
+        16.667 / elapsed,
+      );
+      const speed = Matter.Vector.magnitude(v);
+      if (speed > 1.2) {
+        const capped = Matter.Vector.mult(v, Math.min(1, 27 / speed));
+        const b = world.drag.bodyB;
+        Matter.Body.setVelocity(
+          b,
+          Matter.Vector.add(
+            Matter.Vector.mult(b.velocity, 0.35),
+            Matter.Vector.mult(capped, 0.65),
+          ),
+        );
+      }
+    }
+  }
+  throwSamples = [];
+  world.release();
+}
+function track(p, t, swipe) {
+  if (world.drag) {
+    if (paused) {
+      const d = Matter.Vector.sub(p, world.drag.pointA),
+        body = world.drag.bodyB,
+        group = body.plugin.art.group;
+      for (const b of group
+        ? world.bodies.filter((b) => b.plugin.art.group === group)
+        : [body]) {
+        Matter.Body.translate(b, d);
+        Matter.Body.setVelocity(b, { x: 0, y: 0 });
+        Matter.Body.setAngularVelocity(b, 0);
+      }
+    }
+    throwSamples.push({ p, t });
+    throwSamples = throwSamples.filter((s) => t - s.t < 115);
+    world.move(p);
+  } else if (!paused && swipe && last && !selection)
+    world.flick(last.p, p, t - last.t, t);
+  last = { p, t };
+  pointer = p;
+}
+canvas.onpointerdown = (e) => {
+  if (pointerId !== null) return;
+  e.preventDefault();
+  canvas.focus();
+  cancelHold();
+  pointerId = e.pointerId;
+  canvas.setPointerCapture(e.pointerId);
+  const p = loc(e);
+  pointer = p;
+  if (place(p)) return;
+  holdOwner = "pointer";
+  swiping = !world.grab(p);
+  throwSamples = [{ p, t: performance.now() }];
+  last = { p, t: performance.now() };
+};
+canvas.onpointermove = (e) => {
+  if (pointerId !== null && pointerId !== e.pointerId) return;
+  if (holdOwner === "hand") return;
+  const p = loc(e);
+  if (pointerId === null) {
+    if (!camera || selection) pointer = p;
+    return;
+  }
+  track(p, performance.now(), swiping);
+};
+function pointerUp(e) {
+  if (e.pointerId !== pointerId) return;
+  if (e.type === "pointerup") releaseThrow(performance.now());
+  cancelHold();
+  pointerId = null;
+  if (e.pointerType === "touch") pointer = null;
+}
+canvas.onpointerup =
+  canvas.onpointercancel =
+  canvas.onlostpointercapture =
+    pointerUp;
+canvas.onpointerleave = () => {
+  if (pointerId === null && !camera) pointer = null;
+};
+$("scene").onchange = (e) => startScene(e.target.value);
+$("pause").onclick = () => {
+  paused = !paused;
+  sync();
+};
+$("slow").onclick = () => {
+  slow = !slow;
+  sync();
+};
+$("reset").onclick = () => {
+  startScene(world.key, savedScene, activeName);
+  toast("Scene reset");
+};
+$("audio").onclick = async () => {
+  try {
+    audio ||= new AudioContext();
+    await audio.resume();
+    sound = !sound;
+    sync();
+  } catch {
+    toast("Audio is unavailable in this browser.");
+  }
+};
+const modal = $("panel"),
+  body = $("panelBody");
+function panel(title) {
+  cancelHold();
+  $("panelTitle").textContent = title;
+  body.replaceChildren();
+  if (!modal.open) modal.showModal();
+}
+$("close").onclick = () => modal.close();
+modal.onclick = (e) => {
+  if (e.target === modal) {
+    const b = modal.getBoundingClientRect();
+    if (
+      e.clientX < b.left ||
+      e.clientX > b.right ||
+      e.clientY < b.top ||
+      e.clientY > b.bottom
+    )
+      modal.close();
+  }
+};
+$("tools").onclick = () => {
+  panel("Build tools");
+  const actions = [
+    [
+      "target",
+      "Set a target",
+      "Hit the marked piece with another moving part to win.",
+    ],
+    ["turn", "Rotate a part", "Turn a building piece 15 degrees clockwise."],
+    [
+      "remove",
+      "Remove a part",
+      "Take one piece or one whole dummy out of the yard.",
+    ],
+  ];
+  for (const [key, title, detail] of actions) {
+    const d = document.createElement("div"),
+      b = document.createElement("button"),
+      p = document.createElement("p");
+    d.className = "row";
+    b.textContent = title;
+    p.textContent = detail;
+    b.onclick = () => {
+      select(null);
+      editTool = key;
+      canvas.style.cursor = "crosshair";
+      modal.close();
+      toast("Choose a piece · Esc to cancel", 2800);
+    };
+    d.append(b, p);
+    body.append(d);
+  }
+};
+function row(label, info) {
+  const box = document.createElement("div");
+  box.className = "row";
+  const text = document.createElement("strong");
+  text.textContent = label;
+  const p = document.createElement("p");
+  p.textContent = info;
+  box.append(text, p);
+  body.append(box);
+}
+$("help").onclick = () => {
+  panel("Workshop controls");
+  row("Grab", "Drag a piece and release it while moving to throw.");
+  row("Flick", "Start a swipe in empty space and sweep through a piece.");
+  row(
+    "Hands",
+    "Enable the camera. Pinch a piece to lift it, open to release, or sweep an extended finger to flick.",
+  );
+  row(
+    "Build",
+    "Choose a part, then tap or pinch the yard to place it. Pause to position pieces precisely.",
+  );
+  row(
+    "Keys",
+    "Space pauses. R resets. Q and E rotate parts. Esc cancels placement.",
+  );
+  row(
+    "Save",
+    "Save a named build and reopen it from My builds on this browser.",
+  );
+};
+const storageKey = "kinetic-workshop.builds.v1";
+function readBuilds() {
+  const value = JSON.parse(localStorage.getItem(storageKey) || "[]");
+  if (!Array.isArray(value)) throw Error();
+  return value;
+}
+$("save").onclick = () => {
+  panel("Save this build");
+  const snapshot = { ...world.snapshot(), paused },
+    form = document.createElement("form"),
+    label = document.createElement("label"),
+    name = document.createElement("input"),
+    button = document.createElement("button");
+  label.textContent = "Build name";
+  label.htmlFor = name.id = "buildName";
+  name.value = (activeName || scenes[world.key].title) + " build";
+  name.maxLength = 46;
+  name.required = true;
+  button.className = "yellow";
+  button.textContent = "Save build";
+  form.append(label, name, button);
+  body.append(form);
+  name.select();
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (!name.value.trim()) return;
+    try {
+      const builds = readBuilds();
+      builds.unshift({ name: name.value.trim(), scene: snapshot });
+      localStorage.setItem(storageKey, JSON.stringify(builds));
+      modal.close();
+      toast("Build saved to My builds");
+    } catch {
+      modal.close();
+      toast(
+        "Could not save. Browser storage may be full or unavailable.",
+        3400,
+      );
+    }
+  };
+};
+$("load").onclick = () => {
+  panel("My builds");
+  try {
+    const builds = readBuilds();
+    if (!builds.length) {
+      body.textContent = "Save a build to keep a copy of your setup here.";
+      return;
+    }
+    for (const b of builds) {
+      const d = document.createElement("div"),
+        name = document.createElement("span"),
+        open = document.createElement("button");
+      d.className = "row";
+      name.textContent = b.name;
+      open.textContent = "Load";
+      open.onclick = () => {
+        startScene(b.scene.key, b.scene, b.name);
+        modal.close();
+        toast("Build loaded");
+      };
+      d.append(name, open);
+      body.append(d);
+    }
+  } catch {
+    body.textContent = "Your saved builds could not be read.";
+  }
+};
+function handLost() {
+  if (holdOwner === "hand") {
+    world.release();
+    holdOwner = null;
+  }
+  if (pointerId === null) {
+    pointer = null;
+    last = null;
+  }
+  pinched = false;
+  handTime = 0;
+}
+function cameraState(on) {
+  camera = on;
+  $("camera").classList.toggle("on", on);
+  $("camera").setAttribute("aria-pressed", on);
+  $("camera").lastElementChild.textContent = on
+    ? "Hands enabled"
+    : "Enable hand tracking";
+  $("camera").disabled = false;
+  $("inputHint").innerHTML = on
+    ? "<b>PINCH</b> to grab <i></i><b>OPEN</b> to release <i></i><b>FLICK</b> to push"
+    : "<b>DRAG</b> to grab <i></i><b>RELEASE</b> to throw <i></i><b>SWIPE</b> to flick";
+}
+$("camera").onclick = async () => {
+  if (camera) {
+    stopCamera?.();
+    stopCamera = null;
+    cameraState(false);
+    return;
+  }
+  $("camera").disabled = true;
+  $("camera").lastElementChild.textContent = "Starting camera…";
+  try {
+    stopCamera = await startHands(
+      (g, now) => {
+        if (pointerId !== null || modal.open) {
+          handLost();
+          return;
+        }
+        const r = canvas.getBoundingClientRect();
+        const norm = (n) => Math.min(1, Math.max(0, (n - 0.08) / 0.84));
+        let p = coord(norm(g.x) * r.width, norm(g.y) * r.height);
+        if (pointer && now - handTime < 110 && pinched === g.pinched)
+          p = {
+            x: pointer.x * 0.24 + p.x * 0.76,
+            y: pointer.y * 0.24 + p.y * 0.76,
+          };
+        handTime = now;
+        if (g.pinched && !pinched) {
+          last = null;
+          throwSamples = [];
+          if (!place(p) && world.grab(p)) holdOwner = "hand";
+        } else if (!g.pinched && pinched) {
+          releaseThrow(now);
+          holdOwner = null;
+          world.cooldown = now + 180;
+          last = null;
+        }
+        track(p, now, !g.pinched);
+        pinched = g.pinched;
+      },
+      handLost,
+      () => {
+        cameraState(false);
+        toast("Camera disconnected. Mouse and touch are ready.", 3200);
+      },
+    );
+    cameraState(true);
+    toast("Show one hand. Pinch to grab, open to release.", 3200);
+  } catch (e) {
+    cameraState(false);
+    toast(
+      e.name === "NotAllowedError"
+        ? "Camera access was blocked. Allow the camera in browser settings to use your hand."
+        : e.name === "NotFoundError"
+          ? "No camera found. Drag or swipe to play."
+          : "Hand tracking could not start. Check the camera or open this page in a browser tab.",
+      5500,
+    );
+  }
+};
+document.addEventListener("keydown", (e) => {
+  if (
+    modal.open ||
+    ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName) ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey
+  )
+    return;
+  const key = e.key.toLowerCase();
+  if (key === " " && e.target.tagName !== "BUTTON") {
+    e.preventDefault();
+    $("pause").click();
+  }
+  if (key === "r") $("reset").click();
+  if (key === "?") $("help").click();
+  if (key === "escape") select(null);
+  if (["q", "e"].includes(key)) {
+    const turn = ((key === "q" ? -1 : 1) * Math.PI) / 12;
+    if (selection && selection !== "dummy") angle += turn;
+    else if (world.drag && !world.drag.bodyB.plugin.art.group)
+      Matter.Body.rotate(world.drag.bodyB, turn);
+  }
+});
+window.addEventListener("blur", () => {
+  cancelHold();
+  pointerId = null;
+  handLost();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    cancelHold();
+    if (camera) {
+      stopCamera?.();
+      stopCamera = null;
+      cameraState(false);
+    }
+  }
+});
+startScene("wreck");
+let prev = 0,
+  acc = 0;
+function frame(now) {
+  const dt = Math.min(50, Math.max(0, now - prev)) / 1000;
+  prev = now;
+  if (!paused && !modal.open) {
+    acc += dt * (slow ? 0.25 : 1);
+    while (acc >= 1 / 120) {
+      world.step();
+      acc -= 1 / 120;
+    }
+    for (const f of fx) {
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      f.vy += 360 * dt;
+      f.life -= dt;
+    }
+    fx = fx.filter((f) => f.life > 0);
+  }
+  const status = world.won
+    ? "Challenge complete ✓"
+    : world.marked
+      ? "Hit the marked piece"
+      : world.key === "domino"
+        ? "Tip every domino · " + world.tipped.size + "/10"
+        : scenes[world.key].goal;
+  if ($("goal").textContent !== status) $("goal").textContent = status;
+  const { dpr, scale, ox, oy } = view;
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * ox, dpr * oy);
+  renderWorld(
+    ctx,
+    world,
+    view,
+    {
+      camera,
+      p: pointer,
+      pinch: pinched,
+      selected: selection,
+      size: catalog[selection],
+      angle,
+    },
+    fx,
+  );
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);

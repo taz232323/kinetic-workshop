@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#252720" />
+    <title>Kinetic Workshop • Physics Playground</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 50'%3E%3Crect width='50' height='50' rx='8' fill='%23ffcc35'/%3E%3Cpath d='m8 32 12-19h8L16 32zm13 0 12-19h8L29 32z' fill='%23222521'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="mark"><i></i><i></i><i></i></span>KINETIC<span
+          class="brand-light"
+          >WORKSHOP</span
+        >
+      </div>
+      <div class="head-actions">
+        <button id="help" class="quiet">Controls <kbd>?</kbd></button
+        ><button id="camera" class="yellow">
+          <span data-icon="hand"></span><span>Enable hand tracking</span>
+        </button>
+      </div>
+    </header>
+    <main>
+      <section class="setup">
+        <div>
+          <div class="eyebrow"><i></i> PHYSICS SANDBOX</div>
+          <h1 id="title">Wreck Room</h1>
+        </div>
+        <div class="scene-actions">
+          <label class="selector"
+            ><span data-icon="layers"></span
+            ><select id="scene" aria-label="Select a scene"></select></label
+          ><button id="tools" title="Build tools" aria-label="Build tools">
+            <span data-icon="tools"></span
+            ><span class="tooltext">Build tools</span></button
+          ><button id="save" title="Save this build">
+            <span data-icon="save"></span>Save build
+          </button>
+        </div>
+      </section>
+      <section class="arena" aria-label="Physics playground">
+        <div class="hud">
+          <span class="live"><i></i><b id="live">LIVE</b></span
+          ><span id="goal"></span>
+        </div>
+        <div class="simtools">
+          <button
+            id="audio"
+            aria-label="Enable sound"
+            title="Toggle sound"
+          ></button
+          ><button
+            id="slow"
+            aria-label="Toggle slow motion"
+            title="Toggle slow motion"
+          >
+            1×</button
+          ><button
+            id="pause"
+            aria-label="Pause simulation"
+            title="Pause (Space)"
+          ></button
+          ><button
+            id="reset"
+            title="Reset scene (R)"
+            aria-label="Reset scene"
+          ></button>
+        </div>
+        <canvas
+          id="world"
+          tabindex="0"
+          aria-label="Interactive physics sandbox. Drag to throw, or flick across a piece."
+        ></canvas>
+        <div id="toast" role="status"></div>
+      </section>
+      <section class="tray">
+        <div class="traytitle">
+          <span data-icon="box"></span>
+          <div>
+            <h2>Parts bin</h2>
+            <small>Pick a part to place</small>
+          </div>
+        </div>
+        <div id="parts"></div>
+      </section>
+      <footer>
+        <span id="inputHint"
+          ><b>DRAG</b> to grab <i></i><b>RELEASE</b> to throw <i></i
+          ><b>SWIPE</b> to flick</span
+        ><button id="load" class="link">My builds</button>
+      </footer>
+    </main>
+    <dialog id="panel">
+      <div class="modalhead">
+        <h2 id="panelTitle"></h2>
+        <button id="close" aria-label="Close">×</button>
+      </div>
+      <div id="panelBody"></div>
+    </dialog>
+    <script src="vendor/matter.min.js"></script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
