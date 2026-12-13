@@ -11,6 +11,7 @@ export class DepthYard {
     this.sim = new DepthWorld(() => toast("Target hit!", 2200), impact);
   }
   reset(data) {
+    this.view.effects.reset();
     this.cancel();
     if (data) this.sim.restore(data);
     else this.sim.reset();

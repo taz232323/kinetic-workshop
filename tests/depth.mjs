@@ -51,3 +51,58 @@ test("snapshots restore depth, orientation, flight, and jointed dummy", () => {
   steps(s, 210);
   assert.ok(s.won);
 });
+
+test("freeze arrests a throw in midair for four seconds, then gravity takes over", () => {
+  const s = new DepthWorld();
+  const ball = s.add("ball", [0, 3, 4]);
+  ball.velocity.set(1, 4, -8);
+  const start = ball.position.clone();
+  for (let i = 0; i < 15; i++) s.step(ball);
+  steps(s, 479);
+  assert.deepEqual(ball.position, start);
+  steps(s, 60);
+  assert.ok(ball.position.y < start.y - 1);
+  assert.ok(ball.mass > 0);
+});
+
+test("burn melts the ice before heating a crate and dropping its stack", () => {
+  const s = new DepthWorld();
+  const base = s.add("crate", [0, 0.7, 0]);
+  const top = s.add("crate", [0, 2.1, 0]);
+  steps(s, 260);
+  s.step(base);
+  s.laserMode = "burn";
+  for (let i = 0; i < 15; i++) s.step(base);
+  assert.ok(base.frost > 0);
+  assert.equal(base.heat, 0);
+  for (let i = 0; i < 90; i++) s.step(base);
+  const hot = base.heat;
+  assert.ok(hot > 0 && hot < 1);
+  steps(s, 15);
+  assert.ok(base.heat < hot);
+  for (let i = 0; i < 150 && s.parts.includes(base); i++) s.step(base);
+  assert.deepEqual(s.parts, [top]);
+  steps(s, 135);
+  assert.ok(top.position.y < 0.8);
+});
+
+test("a frozen ragdoll and laser mode survive save/load, and legacy saves still load", () => {
+  const s = new DepthWorld();
+  s.add("dummy", [0, 4, 0]);
+  s.step(s.parts[1]);
+  assert.ok(s.parts.every((b) => b.frost === 4));
+  s.laserMode = "burn";
+  const save = JSON.parse(JSON.stringify(s.snapshot()));
+  s.restore(save);
+  assert.deepEqual(s.snapshot(), save);
+  s.hold(s.parts[0], s.parts[0].position);
+  assert.ok(s.parts.every((b) => !b.frost && b.mass > 0));
+  delete save.laserMode;
+  for (const p of save.parts) {
+    delete p.frost;
+    delete p.heat;
+  }
+  s.restore(save);
+  assert.equal(s.laserMode, "freeze");
+  assert.ok(s.parts.every((b) => b.frost === 0 && b.heat === 0));
+});

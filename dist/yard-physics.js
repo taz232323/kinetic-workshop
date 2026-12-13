@@ -60,6 +60,7 @@ export class DepthWorld {
     this.shot = null;
     this.held = null;
     this.mode = "throw";
+    this.laserMode = "freeze";
     const boundary = (loc, half) => {
       this.world.addBody(
         new C.Body({
@@ -102,6 +103,8 @@ export class DepthWorld {
       sleepSpeedLimit: 0.08,
       sleepTimeLimit: 0.5,
     });
+    b.frost = 0;
+    b.heat = 0;
     b.kind = kind;
     b.group = group;
     b.addEventListener("collide", ({ body, contact }) => {
@@ -197,9 +200,15 @@ export class DepthWorld {
       this.world.removeBody(item);
     }
     this.parts = this.parts.filter((p) => !removed.has(p));
+    for (const part of this.parts) if (!part.frost) part.wakeUp();
   }
   hold(b, point) {
     this.release();
+    if (b.frost)
+      for (const part of this.parts) {
+        if (part === b || (b.group && b.group === part.group))
+          this.setFrost(part, 0);
+      }
     this.detach(b);
     b.wakeUp();
     const anchor = new C.Body({
@@ -257,8 +266,46 @@ export class DepthWorld {
       this.shot = body;
     }
   }
-  step() {
-    this.world.step(1 / 120);
+  setFrost(body, remaining) {
+    const frozen = remaining > 0;
+    if (frozen !== Boolean(body.frost)) {
+      body.type = frozen ? C.Body.STATIC : C.Body.DYNAMIC;
+      body.mass = frozen ? 0 : shapes[body.kind].mass;
+      body.velocity.setZero();
+      body.angularVelocity.setZero();
+      body.force.setZero();
+      body.torque.setZero();
+      body.updateMassProperties();
+      body.updateSolveMassProperties();
+      body.aabbNeedsUpdate = true;
+      body.wakeUp();
+    }
+    body.frost = Math.max(0, remaining);
+  }
+  step(hit = null) {
+    const dt = 1 / 120;
+    let spent = null;
+    for (const b of this.parts) {
+      const exposed =
+        hit &&
+        (b === hit || (hit.group && b.group === hit.group)) &&
+        !this.held;
+      if (exposed && this.laserMode === "freeze") {
+        b.heat = 0;
+        this.setFrost(b, 4);
+      } else if (exposed) {
+        if (b.frost) this.setFrost(b, Math.max(0, b.frost - 16 * dt));
+        else {
+          b.heat += dt / 1.3;
+          if (b.heat >= 1) spent = b;
+        }
+      } else {
+        if (b.frost) this.setFrost(b, b.frost - dt);
+        b.heat = Math.max(0, b.heat - dt * 0.55);
+      }
+    }
+    if (spent) this.remove(spent);
+    this.world.step(dt);
   }
   snapshot() {
     const bodies = [...this.parts, ...this.anchors];
@@ -266,11 +313,14 @@ export class DepthWorld {
       key: "depth",
       version: 1,
       mode: this.mode,
+      laserMode: this.laserMode,
       won: this.won,
       target: this.parts.indexOf(this.target),
       shot: this.parts.indexOf(this.shot),
       parts: this.parts.map((b) => ({
         kind: b.kind,
+        frost: b.frost,
+        heat: b.heat,
         group: b.group,
         p: b.position.toArray(),
         q: b.quaternion.toArray(),
@@ -288,12 +338,15 @@ export class DepthWorld {
   }
   restore(data) {
     this.reset(false);
+    this.laserMode = data.laserMode === "burn" ? "burn" : "freeze";
     this.mode = data.mode === "grab" ? "grab" : "throw";
     for (const p of data.parts) {
       const b = this.piece(p.kind, p.p, p.group);
       b.quaternion.set(...p.q);
       b.velocity.set(...p.v);
       b.angularVelocity.set(...p.w);
+      b.heat = p.heat || 0;
+      this.setFrost(b, p.frost || 0);
       this.group = Math.max(this.group, p.group);
     }
     for (const a of data.anchors) this.anchor(a);

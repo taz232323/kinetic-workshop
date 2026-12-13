@@ -1,4 +1,5 @@
 import * as T from "./vendor/three.module.min.js";
+import { PalmEffects } from "./palm-effects.js";
 import { shapes } from "./yard-physics.js";
 
 const palette = {
@@ -124,8 +125,17 @@ function surfaces() {
     }
   });
   floorSkin = canvasMap(768, 1280, (c, w, h) => {
-    c.fillStyle = "#d5d7c5";
+    c.fillStyle = "#bfcbbd";
     c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 15000; i++) {
+      c.fillStyle = i % 2 ? "#49665c15" : "#fff9dc32";
+      c.fillRect(
+        (i * 71 + (i % 113)) % w,
+        (i * 131 + (i % 59)) % h,
+        2 + (i % 5),
+        1.4,
+      );
+    }
     for (let x = 0; x <= w; x += 64)
       for (let y = 0; y <= h; y += 64) {
         c.strokeStyle = "#aeb8a74d";
@@ -159,6 +169,43 @@ function surfaces() {
     c.arc(384, 350, 96, 0, 7);
     c.stroke();
   });
+}
+const thermalMaterials = new Map();
+function thermalMaterial(original, stage) {
+  const key = original.uuid + stage;
+  if (thermalMaterials.has(key)) return thermalMaterials.get(key);
+  const ice = stage < 0;
+  const material = canvasMap(160, 160, (c, w, h) => {
+    c.fillStyle = "#" + original.color.getHexString();
+    c.fillRect(0, 0, w, h);
+    if (original.map?.image) c.drawImage(original.map.image, 0, 0, w, h);
+    c.fillStyle = ice
+      ? "rgba(127,210,244,.82)"
+      : "rgba(46,26,22," + (0.22 + stage * 0.1) + ")";
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 26; i++) {
+      const x = (i * 71) % 160,
+        y = (i * 113) % 160;
+      c.strokeStyle = ice
+        ? "#e9ffffab"
+        : "rgba(255,131,39," + stage * 0.1 + ")";
+      c.lineWidth = ice ? 1.6 : 1.2;
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(x + 7, y - 9);
+      c.lineTo(x + 4, y - 17);
+      c.lineTo(x + 14, y - 28);
+      c.moveTo(x + 7, y - 9);
+      c.lineTo(x + 18, y - 10);
+      c.stroke();
+    }
+  });
+  material.roughness = ice ? 0.23 : 0.92;
+  material.metalness = ice ? 0.22 : 0.05;
+  material.emissive.setHex(ice ? 0x154755 : 0x6b1800);
+  material.emissiveIntensity = ice ? 0.48 : stage * 0.11;
+  thermalMaterials.set(key, material);
+  return material;
 }
 function partModel(b) {
   const p = new T.Group(),
@@ -228,6 +275,11 @@ function environment(scene) {
   );
   floor.rotation.x = -Math.PI / 2;
   floor.castShadow = false;
+  for (const x of [-6.14, 6.14])
+    for (const z of [-10, -5, 0, 5]) {
+      box(scene, 0.32, 0.27, 0.76, ink, x, 0.15, z);
+      box(scene, 0.34, 0.06, 0.54, 0x9ad9d5, x, 0.3, z);
+    }
   for (const x of [-6.13, 6.13]) {
     box(scene, 0.18, 0.23, 20.2, steel, x, 0.01, -2);
     for (let z = -11.7; z < 8; z += 2) {
@@ -263,7 +315,7 @@ function environment(scene) {
   const apron = mesh(
     scene,
     new T.PlaneGeometry(180, 180),
-    mat(0xdadfcf),
+    mat(0xbecdc4),
     0,
     -0.41,
     -2,
@@ -277,7 +329,22 @@ function environment(scene) {
     [14, -25, 8, 4.2, 4],
     [-22, -12, 5, 3, 5],
   ]) {
-    box(scene, w, h, d, 0xb7c4b4, x, h / 2 - 0.4, z);
+    box(scene, w, h, d, 0xa5b6ae, x, h / 2 - 0.4, z);
+    const facade = z + d * 0.5;
+    box(scene, w, 0.19, 0.08, 0x849d95, x, 0.39, facade);
+    box(scene, 1.45, 1.6, 0.07, 0x70847e, x + w * 0.29, 0.44, facade + 0.02);
+    for (let k = 0; k < 7; k++)
+      box(
+        scene,
+        1.35,
+        0.035,
+        0.02,
+        0x96aaa1,
+        x + w * 0.29,
+        k * 0.19 - 0.23,
+        facade + 0.07,
+      );
+    pipe(scene, 0.2, 0.76, 0x8c9f97, x - w * 0.3, h + 0.02, z + 0.4);
     box(scene, w + 0.25, 0.19, d + 0.3, 0x99ae9f, x, h - 0.32, z);
     for (let i = 0; i < 4; i++)
       box(
@@ -305,12 +372,12 @@ export class YardView {
     this.renderer.shadowMap.type = T.PCFSoftShadowMap;
     surfaces();
     this.scene = new T.Scene();
-    this.scene.background = new T.Color(0xdde4d5);
-    this.scene.fog = new T.Fog(0xdde4d5, 27, 72);
+    this.scene.background = new T.Color(0xd9e8e7);
+    this.scene.fog = new T.Fog(0xd9e8e7, 29, 73);
     this.camera = new T.PerspectiveCamera(39, 1, 0.1, 140);
     this.ray = new T.Raycaster();
     this.models = new Map();
-    this.scene.add(new T.HemisphereLight(0xfff6df, 0x94a48f, 1.45));
+    this.scene.add(new T.HemisphereLight(0xe4f5ff, 0x889681, 1.45));
     const sun = new T.DirectionalLight(0xfff2d4, 1.95);
     sun.position.set(-8, 17, 9);
     sun.target.position.set(0, 0, -2);
@@ -354,48 +421,8 @@ export class YardView {
     );
     this.landing.rotation.x = Math.PI / 2;
     this.landing.castShadow = false;
-    this.palmLaser = new T.Group();
-    const glow = document.createElement("canvas");
-    glow.width = glow.height = 96;
-    const c = glow.getContext("2d"),
-      grad = c.createRadialGradient(48, 48, 0, 48, 48, 47);
-    for (const [r, col] of [
-      [0, "#ffffff"],
-      [0.09, "#fffbdf"],
-      [0.18, "#ff5545"],
-      [0.38, "#ff3025db"],
-      [0.66, "#ff251934"],
-      [1, "#ff251900"],
-    ])
-      grad.addColorStop(r, col);
-    c.fillStyle = grad;
-    c.fillRect(0, 0, 96, 96);
-    const texture = new T.CanvasTexture(glow);
-    texture.colorSpace = T.SRGBColorSpace;
-    const spot = new T.Mesh(
-      new T.PlaneGeometry(1.18, 1.18),
-      new T.MeshBasicMaterial({
-        map: texture,
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-      }),
-    );
-    spot.rotation.x = -Math.PI / 2;
-    this.laserRay = new T.Line(
-      new T.BufferGeometry().setFromPoints([new T.Vector3(), new T.Vector3()]),
-      new T.LineBasicMaterial({
-        color: 0xff3428,
-        transparent: true,
-        opacity: 0.55,
-        depthWrite: false,
-        toneMapped: false,
-      }),
-    );
-    this.laserRay.frustumCulled = false;
-    this.palmLaser.add(spot, this.laserRay);
-    this.palmLaser.visible = false;
-    this.scene.add(this.palmLaser);
+    this.effects = new PalmEffects(this.scene);
+    this.beamOrigin = new T.Vector3();
   }
   resize(w, h) {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
@@ -436,6 +463,11 @@ export class YardView {
     this.camera.lookAt(target);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
+    // Positive local Z is behind the viewer; the shoulder offset brings the
+    // stream into frame from the foreground rather than from the board edge.
+    this.beamOrigin
+      .set(0.95, -0.88, 0.84)
+      .applyMatrix4(this.camera.matrixWorld);
   }
   prepare(s) {
     for (const [b, m] of this.models)
@@ -450,6 +482,17 @@ export class YardView {
         m.userData.body = b;
         this.scene.add(m);
         this.models.set(b, m);
+      }
+      const stage = b.frost > 0 ? -1 : Math.ceil(b.heat * 6);
+      if (stage !== (m.userData.stage ?? 0)) {
+        m.traverse((node) => {
+          if (!node.isMesh) return;
+          node.userData.baseMaterial ??= node.material;
+          node.material = stage
+            ? thermalMaterial(node.userData.baseMaterial, stage)
+            : node.userData.baseMaterial;
+        });
+        m.userData.stage = stage;
       }
       m.position.copy(b.position);
       m.quaternion.copy(b.quaternion);
@@ -497,15 +540,28 @@ export class YardView {
     const v = new T.Vector3(p.x, p.y, p.z).project(this.camera);
     return { x: (v.x + 1) / 2, y: (1 - v.y) / 2 };
   }
-  draw(s, aim, laser = null) {
-    this.palmLaser.visible = Boolean(laser);
-    if (laser) {
-      const floor = this.plane(laser, 0.025);
-      this.palmLaser.position.copy(floor);
-      const line = this.laserRay.geometry.attributes.position;
-      line.setXYZ(0, -floor.x * 0.55, 1.7, 8.2 - floor.z);
-      line.needsUpdate = true;
-    }
+  contact(uv) {
+    if (!uv) return null;
+    const aimed = this.pick(uv);
+    const end = aimed ? aimed.p : this.plane(uv, 0.016);
+    const direction = end.clone().sub(this.beamOrigin);
+    this.ray.set(this.beamOrigin, direction.clone().normalize());
+    this.ray.far = direction.length() + 0.008;
+    const hit = this.ray.intersectObjects([...this.models.values()], true)[0];
+    this.ray.far = Infinity;
+    if (!hit) return { point: end, normal: new T.Vector3(0, 1, 0), body: null };
+    let root = hit.object;
+    while (!root.userData.body) root = root.parent;
+    return {
+      point: hit.point,
+      normal: hit.face.normal
+        .clone()
+        .transformDirection(hit.object.matrixWorld),
+      body: root.userData.body,
+    };
+  }
+  draw(s, aim, contact = null, dt = 0) {
+    this.effects.draw(contact, this.beamOrigin, s.laserMode, dt);
     this.prepare(s);
     this.marker.visible = !!s.target && !s.won;
     if (s.target) {

@@ -6,6 +6,9 @@ const $ = (id) => document.getElementById(id),
   canvas = $("world"),
   ctx = canvas.getContext("2d");
 const icons = {
+  snow: "M12 2v20 M3.34 7l17.32 10 M3.34 17 20.66 7 M9 4l3 3 3-3 M9 20l3-3 3 3 M4 10l4-1-1-4 M20 14l-4 1 1 4 M4 14l4 1-1 4 M20 10l-4-1 1-4",
+  flame:
+    "M13 2c1 5-5 7-4 11-2-1-2-3-2-4-5 6-2 12 5 12 7 0 10-8 4-13 0 3-1 4-2 5 1-4 1-7-1-11z",
   tools: "M5 20l9-9a5 5 0 0 0 6-7l-4 4-3-3 4-4a5 5 0 0 0-6 7l-9 9z",
   hand: "M8 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6c0 4-2 7-6 7h-1c-2 0-4-1-5-3l-4-6c-1-2 1-3 2-2l3 3",
   layers: "m3 8 9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5",
@@ -55,6 +58,7 @@ const world = new Sandbox(normalWidth(), effect);
 let yard,
   inDepth = false,
   handPalm = null,
+  keyboardLaser = false,
   palmLaser = null,
   laserSampleTime = 0;
 const depthScene = {
@@ -84,6 +88,13 @@ function begin(p, t, hand = false) {
 }
 function modeControls() {
   $("depthModes").hidden = !inDepth;
+  $("laserModes").hidden = !inDepth;
+  if (inDepth)
+    for (const mode of ["freeze", "burn"])
+      $(mode + "Mode").setAttribute(
+        "aria-pressed",
+        yard.sim.laserMode === mode,
+      );
   $("throwMode").textContent = camera ? "Throw" : "Aim throw";
   if (inDepth) {
     for (const [id, mode] of [
@@ -96,11 +107,11 @@ function modeControls() {
     $("inputHint").textContent =
       yard.sim.mode === "throw"
         ? camera
-          ? "Pinch a ball, push toward the camera, then open to throw. Hold an open palm for the floor laser."
-          : "Drag a piece toward a target, then release to throw."
+          ? "Pinch a ball, push toward the camera, then open to throw. Open your palm to use the selected laser."
+          : "Drag a piece to aim and release to throw. Hold F to use the laser."
         : camera
-          ? "Pinch to lift. Push and release a ball to throw. Show your palm for the floor laser."
-          : "Drag to lift. Scroll while holding to move deeper or closer.";
+          ? "Pinch to lift. Push and release a ball to throw. Open your palm to use the selected laser."
+          : "Drag to lift. Scroll to change depth. Hold F to use the laser.";
   else
     $("inputHint").innerHTML = camera
       ? "<b>PINCH</b> to grab <i></i><b>OPEN</b> to release <i></i><b>FLICK</b> to push"
@@ -114,6 +125,17 @@ for (const [id, mode] of [
     cancelHold();
     yard.sim.mode = mode;
     modeControls();
+  };
+for (const mode of ["freeze", "burn"])
+  $(mode + "Mode").onclick = () => {
+    yard.sim.laserMode = mode;
+    modeControls();
+    toast(
+      mode === "freeze"
+        ? "Freeze locks a piece for four seconds."
+        : "Keep Burn on a piece to melt it away.",
+      1800,
+    );
   };
 function toast(text, time = 1900) {
   clearTimeout(toastId);
@@ -228,6 +250,7 @@ for (const [key, s] of Object.entries({ depth: depthScene, ...scenes }))
   $("scene").add(new Option(s.menu, key));
 function cancelHold() {
   palmLaser = null;
+  keyboardLaser = false;
   yard?.cancel();
   world.release();
   holdOwner = null;
@@ -591,7 +614,7 @@ $("help").onclick = () => {
   if (inDepth)
     row(
       "Ball throw & laser",
-      "Pinch a ball, push your hand toward the webcam, then open your fingers while moving. A faster push sends it farther. Face your open palm toward the webcam with four fingers extended and move it to guide the red spot on the floor.",
+      "Pinch a ball, push your hand toward the webcam, then open your fingers while moving. A faster push sends it farther. Show your palm or aim the mouse and hold F. Freeze stops a piece for four seconds. Burn melts frost, then chars and clears the piece if you keep aiming at it.",
     );
   row("Grab", "Drag a piece and release it while moving to throw.");
   row("Flick", "Start a swipe in empty space and sweep through a piece.");
@@ -828,6 +851,18 @@ document.addEventListener("keydown", (e) => {
   )
     return;
   const key = e.key.toLowerCase();
+  if (
+    key === "f" &&
+    inDepth &&
+    !camera &&
+    pointer &&
+    !held() &&
+    !selection &&
+    !editTool
+  ) {
+    keyboardLaser = true;
+    e.preventDefault();
+  }
   if (key === " " && e.target.tagName !== "BUTTON") {
     e.preventDefault();
     $("pause").click();
@@ -843,6 +878,9 @@ document.addEventListener("keydown", (e) => {
     else if (!inDepth && world.drag && !world.drag.bodyB.plugin.art.group)
       Matter.Body.rotate(world.drag.bodyB, turn);
   }
+});
+document.addEventListener("keyup", (e) => {
+  if (e.key.toLowerCase() === "f") keyboardLaser = false;
 });
 window.addEventListener("blur", () => {
   cancelHold();
@@ -865,10 +903,25 @@ let prev = 0,
 function frame(now) {
   const dt = Math.min(50, Math.max(0, now - prev)) / 1000;
   prev = now;
+  const canFire =
+    inDepth &&
+    pointerId === null &&
+    !held() &&
+    !modal.open &&
+    !paused &&
+    !selection &&
+    !editTool;
+  let laser = null;
+  if (canFire) {
+    if (camera && handVisible && performance.now() - laserSampleTime < 160)
+      laser = palmLaser;
+    else if (!camera && keyboardLaser && pointer) laser = uv(pointer);
+  }
+  const contact = laser ? yard.view.contact(laser) : null;
   if (!paused && !modal.open) {
     acc += dt * (slow ? 0.25 : 1);
     while (acc >= 1 / 120) {
-      if (inDepth) yard.sim.step();
+      if (inDepth) yard.sim.step(contact?.body);
       else world.step();
       acc -= 1 / 120;
     }
@@ -915,16 +968,12 @@ function frame(now) {
       view.right - view.left + 2,
       view.bottom - view.top + 2,
     );
-    const laser =
-      camera &&
-      handVisible &&
-      pointerId === null &&
-      !held() &&
-      !modal.open &&
-      performance.now() - laserSampleTime < 160
-        ? palmLaser
-        : null;
-    yard.view.draw(yard.sim, yard.trajectory(), laser);
+    yard.view.draw(
+      yard.sim,
+      yard.trajectory(),
+      contact,
+      paused || modal.open ? 0 : dt * (slow ? 0.25 : 1),
+    );
     if (pointer && showClaw && !laser) {
       ctx.save();
       ctx.translate(pointer.x, pointer.y);

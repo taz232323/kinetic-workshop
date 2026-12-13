@@ -663,3 +663,64 @@ dialog p {
     bottom: 6px;
   }
 }
+#laserModes {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  background: #f7f8ef;
+  border: 1px solid #a9ad9c;
+  border-radius: 7px;
+}
+#laserModes[hidden] {
+  display: none;
+}
+.laser-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #535f57;
+  padding: 0 6px;
+}
+#laserModes button {
+  height: 30px;
+  min-height: 30px;
+  padding: 4px 9px;
+  gap: 5px;
+  font-size: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+}
+#laserModes svg {
+  width: 14px;
+  height: 14px;
+}
+#freezeMode[aria-pressed="true"] {
+  background: #cbeaf4;
+  color: #1d5068;
+  border-color: #88b7c8;
+}
+#burnMode[aria-pressed="true"] {
+  background: #ffe1c6;
+  color: #853813;
+  border-color: #dcaa84;
+}
+@media (max-width: 650px) {
+  #laserModes {
+    bottom: 6px;
+    right: 6px;
+  }
+  .depth-yard #toast {
+    bottom: 50px;
+    width: max-content;
+    max-width: 90%;
+  }
+  .laser-label {
+    display: none;
+  }
+  #laserModes button {
+    padding: 3px 6px;
+  }
+}
