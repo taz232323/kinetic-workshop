@@ -519,6 +519,49 @@ export function background(c, s, view) {
     type(c, "MOON LINE", w * 0.85, 60, 8, "#536757");
   }
 }
+// The contact point is midway between the rubber tips. Draw in screen pixels
+// so the tool remains legible when a saved scene is opened on a smaller screen.
+export function paintGrabber(c, jaw, available, holding) {
+  c.lineJoin = "round";
+  c.lineCap = "round";
+  const spread = 12 - 9 * jaw;
+  for (const side of [-1, 1]) {
+    c.save();
+    c.scale(side, 1);
+    const arm = [
+      [6, -25],
+      [spread + 7, -13],
+      [spread + 4, -3],
+      [spread, 0],
+    ];
+    path(c, arm, ink, 6);
+    path(c, arm, "#bcc7ba", 3.1);
+    path(
+      c,
+      [
+        [spread + 4, -4],
+        [spread, 0],
+      ],
+      ink,
+      4,
+    );
+    dot(c, spread + 7, -13, 2.6, cream, 1.3);
+    c.restore();
+  }
+  rect(c, -6, -41, 12, 7, "#6f7c73", 2);
+  rect(c, -12, -35, 24, 13, yellow, 4);
+  for (const side of [-1, 1]) bolt(c, side * 8, -28);
+  rect(
+    c,
+    -4,
+    -31,
+    8,
+    5,
+    holding ? "#f07b45" : available ? "#70d994" : "#eee9cc",
+    2,
+    1,
+  );
+}
 export function renderWorld(c, s, v, input, fx) {
   background(c, s, v);
   for (const b of s.bodies) {
@@ -565,33 +608,27 @@ export function renderWorld(c, s, v, input, fx) {
     c.stroke();
     c.restore();
   }
-  if (s.drag) {
-    const p = s.drag.pointA;
-    dot(c, p.x, p.y, 5, "#facc47", 1.8);
+  if (input.p && input.selected) {
+    c.save();
+    c.translate(input.p.x, input.p.y);
+    c.rotate(input.selected === "dummy" ? 0 : input.angle);
+    c.globalAlpha = 0.66;
+    if (input.selected === "dummy") {
+      paintPart(c, { kind: "torso", w: 37, h: 51 });
+      c.translate(0, -49);
+      paintPart(c, { kind: "head", r: 19 });
+    } else paintPart(c, { kind: input.selected, ...input.size });
+    c.restore();
   }
-  if (input.camera || input.selected) {
-    const p = input.p;
-    if (p) {
-      c.save();
-      c.translate(p.x, p.y);
-      if (input.selected) {
-        c.rotate(input.selected === "dummy" ? 0 : input.angle);
-        c.globalAlpha = 0.66;
-        if (input.selected === "dummy") {
-          paintPart(c, { kind: "torso", w: 37, h: 51 });
-          c.translate(0, -49);
-          paintPart(c, { kind: "head", r: 19 });
-        } else paintPart(c, { kind: input.selected, ...input.size });
-      } else {
-        c.strokeStyle = input.pinch ? "#b15532" : "#437664";
-        c.lineWidth = 2.7;
-        c.beginPath();
-        c.arc(0, 0, input.pinch ? 8 : 14, 0, 7);
-        c.stroke();
-        dot(c, 0, 0, 2.5, ink);
-      }
-      c.restore();
-    }
+  if (input.showClaw && input.p) {
+    c.save();
+    c.translate(input.p.x, input.p.y);
+    c.scale(1 / v.scale, 1 / v.scale);
+    // Point inward near the upper rim so the housing remains visible.
+    const clearance = (input.p.y - v.top) * v.scale;
+    if (clearance < 45) c.rotate(Math.PI * (1 - Math.max(0, clearance) / 45));
+    paintGrabber(c, input.jaw, input.canGrab, input.held);
+    c.restore();
   }
   for (const f of fx) {
     c.globalAlpha = Math.min(1, f.life * 2);

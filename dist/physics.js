@@ -302,9 +302,49 @@ export class Sandbox {
   hit(p) {
     return Query.point(this.bodies, p).at(-1);
   }
-  grab(p) {
-    const b = this.hit(p);
-    if (!b) return false;
+  grabTarget(p, radius = 0) {
+    const exact = this.hit(p);
+    if (exact) return { body: exact, point: p };
+    if (radius <= 0) return null;
+    let best = radius * radius,
+      match = null;
+    for (const b of this.bodies) {
+      const { min, max } = b.bounds;
+      if (
+        p.x < min.x - radius ||
+        p.x > max.x + radius ||
+        p.y < min.y - radius ||
+        p.y > max.y + radius
+      )
+        continue;
+      const vertices = b.vertices;
+      for (let i = 0; i < vertices.length; i++) {
+        const a = vertices[i],
+          end = vertices[(i + 1) % vertices.length];
+        const dx = end.x - a.x,
+          dy = end.y - a.y;
+        const u = Math.max(
+          0,
+          Math.min(
+            1,
+            ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1),
+          ),
+        );
+        const x = a.x + dx * u,
+          y = a.y + dy * u,
+          d = (x - p.x) ** 2 + (y - p.y) ** 2;
+        if (d < best) {
+          best = d;
+          match = { body: b, point: { x, y } };
+        }
+      }
+    }
+    return match;
+  }
+  grab(p, radius = 0) {
+    const target = this.grabTarget(p, radius);
+    if (!target) return false;
+    const b = target.body;
     this.release();
     this.armed = true;
     if (
@@ -315,11 +355,17 @@ export class Sandbox {
       Composite.remove(this.engine.world, this.tether);
       this.tether = null;
     }
-    this.drag = this.link(null, b, { ...p }, Vector.sub(p, b.position), {
-      stiffness: 0.21,
-      damping: 0.28,
-      label: "grab",
-    });
+    this.drag = this.link(
+      null,
+      b,
+      { ...p },
+      Vector.sub(target.point, b.position),
+      {
+        stiffness: 0.21,
+        damping: 0.28,
+        label: "grab",
+      },
+    );
     return true;
   }
   move(p) {

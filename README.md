@@ -13,4 +13,4 @@ From this directory, run `python3 -m http.server 8129 --bind 127.0.0.1 --directo
 - **New part.** Add its display name and dimensions to `catalog`, define its visual in `paintPart` and its preview dimensions in `thumbnail` in `dist/art.js`. Rectangular and round bodies use the existing physics, grab, flick, placement, and persistence code.
 - **Controls.** `dist/hands.js` converts MediaPipe landmarks into a mirrored pointer and pinch state. `dist/app.js` maps gestures and pointer events to the same simulation, manages the fixed timestep and browser-local saves, and handles UI.
 
-Run the physics regression checks with `node --test tests/sandbox.mjs` using Node 22.12 or newer.
+Run the physics and hand-control regression checks with `node --test tests/*.mjs` using Node 22.12 or newer.

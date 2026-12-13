@@ -1,6 +1,6 @@
 import { Sandbox, scenes, catalog, floorY } from "./physics.js";
 import { thumbnail, renderWorld } from "./art.js";
-import { startHands } from "./hands.js";
+import { startHands, mapHand } from "./hands.js";
 const $ = (id) => document.getElementById(id),
   canvas = $("world"),
   ctx = canvas.getContext("2d");
@@ -39,7 +39,8 @@ let editTool = null,
   swiping = false,
   last = null,
   pinched = false,
-  handTime = 0,
+  handVisible = false,
+  jaw = 0,
   toastId,
   fx = [],
   savedScene = null,
@@ -91,6 +92,16 @@ function effect(kind, p, speed) {
   osc.connect(gain).connect(audio.destination);
   osc.start(at);
   osc.stop(at + 0.17);
+}
+const reachModes = { Compact: 0.56, Balanced: 0.76, Wide: 0.92 };
+let reachMode = "Balanced";
+try {
+  const saved = localStorage.getItem("kinetic-workshop.hand-range");
+  if (Object.hasOwn(reachModes, saved)) reachMode = saved;
+} catch {}
+function playBounds() {
+  const top = Math.max(-350, view.top + 3 / view.scale);
+  return { x: 0, y: top, width: world.width, height: floorY - top };
 }
 function fit() {
   const r = canvas.getBoundingClientRect(),
@@ -343,7 +354,7 @@ canvas.onpointerup =
   canvas.onlostpointercapture =
     pointerUp;
 canvas.onpointerleave = () => {
-  if (pointerId === null && !camera) pointer = null;
+  if (pointerId === null && !handVisible) pointer = null;
 };
 $("scene").onchange = (e) => startScene(e.target.value);
 $("pause").onclick = () => {
@@ -438,8 +449,24 @@ $("help").onclick = () => {
   row("Flick", "Start a swipe in empty space and sweep through a piece.");
   row(
     "Hands",
-    "Enable the camera. Pinch a piece to lift it, open to release, or sweep an extended finger to flick.",
+    "Point to aim the claw. Its light turns green near a piece. Pinch to lift, open to drop, or sweep to flick. Choose Compact below to reach farther with less hand travel.",
   );
+  const settings = document.createElement("div"),
+    label = document.createElement("label"),
+    range = document.createElement("select");
+  settings.className = "row";
+  label.htmlFor = range.id = "handRange";
+  label.textContent = "Hand movement range";
+  for (const name of Object.keys(reachModes)) range.add(new Option(name, name));
+  range.value = reachMode;
+  range.onchange = () => {
+    reachMode = range.value;
+    try {
+      localStorage.setItem("kinetic-workshop.hand-range", reachMode);
+    } catch {}
+  };
+  settings.append(label, range);
+  body.append(settings);
   row(
     "Build",
     "Choose a part, then tap or pinch the yard to place it. Pause to position pieces precisely.",
@@ -531,10 +558,17 @@ function handLost() {
     last = null;
   }
   pinched = false;
-  handTime = 0;
+  handVisible = false;
+  if (camera) handStatus("Looking for hand");
+}
+function handStatus(message) {
+  const el = $("handStatus");
+  if (el.textContent !== message) el.textContent = message;
 }
 function cameraState(on) {
   camera = on;
+  $("handStatus").hidden = !on;
+  handStatus(on ? "Looking for hand" : "");
   $("camera").classList.toggle("on", on);
   $("camera").setAttribute("aria-pressed", on);
   $("camera").lastElementChild.textContent = on
@@ -561,26 +595,35 @@ $("camera").onclick = async () => {
           handLost();
           return;
         }
-        const r = canvas.getBoundingClientRect();
-        const norm = (n) => Math.min(1, Math.max(0, (n - 0.08) / 0.84));
-        let p = coord(norm(g.x) * r.width, norm(g.y) * r.height);
-        if (pointer && now - handTime < 110 && pinched === g.pinched)
-          p = {
-            x: pointer.x * 0.24 + p.x * 0.76,
-            y: pointer.y * 0.24 + p.y * 0.76,
-          };
-        handTime = now;
+        if (g.relocated) handLost();
+        const first = !handVisible;
+        handVisible = true;
+        const p = mapHand(g, g.aspect, playBounds(), reachModes[reachMode]);
+        if (g.resumed || first) {
+          last = null;
+          throwSamples = [];
+          if (first) pinched = g.pinched;
+        }
         if (g.pinched && !pinched) {
           last = null;
           throwSamples = [];
-          if (!place(p) && world.grab(p)) holdOwner = "hand";
+          if (!place(p) && world.grab(p, 8 / view.scale)) holdOwner = "hand";
         } else if (!g.pinched && pinched) {
           releaseThrow(now);
           holdOwner = null;
           world.cooldown = now + 180;
           last = null;
         }
-        track(p, now, !g.pinched);
+        track(p, now, g.canFlick && !first);
+        handStatus(
+          !g.ready
+            ? "Open hand to aim"
+            : holdOwner === "hand"
+              ? "Holding piece"
+              : g.pinched
+                ? "Claw closed"
+                : "Tracking hand",
+        );
         pinched = g.pinched;
       },
       handLost,
@@ -590,7 +633,7 @@ $("camera").onclick = async () => {
       },
     );
     cameraState(true);
-    toast("Show one hand. Pinch to grab, open to release.", 3200);
+    toast("Show an open hand, then aim the claw and pinch.", 3200);
   } catch (e) {
     cameraState(false);
     toast(
@@ -672,14 +715,33 @@ function frame(now) {
   if ($("goal").textContent !== status) $("goal").textContent = status;
   const { dpr, scale, ox, oy } = view;
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * ox, dpr * oy);
+  const showClaw =
+    (camera && handVisible && pointerId === null) ||
+    holdOwner === "pointer" ||
+    (!camera && pointer);
+  canvas.classList.toggle(
+    "tool-cursor",
+    Boolean(showClaw && (!camera || holdOwner === "pointer")),
+  );
+  const isClosed = holdOwner === "pointer" ? Boolean(world.drag) : pinched;
+  jaw += ((isClosed ? 1 : 0) - jaw) * (1 - Math.exp(-28 * dt));
+  const canGrab =
+    showClaw &&
+    pointer &&
+    !selection &&
+    !editTool &&
+    !world.drag &&
+    world.grabTarget(pointer, camera ? 8 / scale : 0);
   renderWorld(
     ctx,
     world,
     view,
     {
-      camera,
       p: pointer,
-      pinch: pinched,
+      showClaw,
+      jaw,
+      canGrab,
+      held: Boolean(world.drag),
       selected: selection,
       size: catalog[selection],
       angle,

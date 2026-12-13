@@ -589,3 +589,31 @@ dialog p {
     font-size: clamp(31px, 8vw, 39px);
   }
 }
+#handStatus {
+  color: var(--green);
+  font-weight: 700;
+  margin-right: 10px;
+}
+#inputHint {
+  flex: 1;
+}
+#handRange {
+  background: #fffdf3;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 6px;
+}
+@media (max-width: 650px) {
+  footer:has(#handStatus:not([hidden])) {
+    flex-wrap: wrap;
+    gap: 3px 8px;
+    padding-top: 5px;
+  }
+  #handStatus:not([hidden]) {
+    flex-basis: 100%;
+  }
+}
+
+#world.tool-cursor {
+  cursor: none;
+}

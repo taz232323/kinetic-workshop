@@ -73,3 +73,19 @@ test("reloading restores a rotated dummy's pose, joint limits and hoist", () => 
   }
   assert.ok(world.tether);
 });
+
+test("the claw can catch a narrow piece by its edge without grabbing a distant body", () => {
+  const world = yard("empty"),
+    beam = world.part("beam", 350, 180);
+  Matter.Body.setAngle(beam, Math.PI / 4);
+  const edge = Matter.Vector.add(
+    beam.position,
+    Matter.Vector.rotate({ x: 0, y: 13 }, beam.angle),
+  );
+  assert.equal(world.hit(edge), undefined);
+  assert.ok(world.grab(edge, 8));
+  assert.equal(world.drag.bodyB, beam);
+  assert.ok(Matter.Vector.magnitude(world.drag.pointB) < 10);
+  world.release();
+  assert.equal(world.grab({ x: 500, y: 80 }, 8), false);
+});
