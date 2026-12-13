@@ -138,14 +138,20 @@ export class DepthYard {
       // independently of the spring and of the oblique camera projection.
       const to = asVec(plane);
       to.y = Math.max(0.5, to.y + 0.28);
-      to.z = Math.max(-11.5, Math.min(7.5, g.origin.z + g.depth * 0.45));
+      to.z = Math.max(
+        this.sim.layout.back + 0.5,
+        Math.min(7.5, g.origin.z + g.depth * 0.45),
+      );
       this.sim.move(to, false);
       return;
     }
     if (this.sim.mode === "throw" && !paused) {
       const hit = this.view.pick(uv, b),
         to = hit ? asVec(hit.p) : asVec(this.view.groundPoint(uv));
-      to.z = Math.max(-11.6, Math.min(7.6, to.z + g.depth));
+      to.z = Math.max(
+        this.sim.layout.back + 0.4,
+        Math.min(7.6, to.z + g.depth),
+      );
       to.y += hit ? 0.03 : halfHeight(b.kind);
       const travel = Math.hypot(
         (uv.x - g.start.x) * this.view.canvas.clientWidth,
@@ -161,7 +167,10 @@ export class DepthYard {
     const to = asVec(
       this.view.vertical(
         uv,
-        Math.max(-11.7, Math.min(7.7, g.origin.z + g.depth)),
+        Math.max(
+          this.sim.layout.back + 0.3,
+          Math.min(7.7, g.origin.z + g.depth),
+        ),
       ),
     );
     const dt = (time - g.lastTime) / 1000;

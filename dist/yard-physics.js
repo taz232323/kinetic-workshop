@@ -4,7 +4,8 @@ import { newBattle, startWave, advanceBattle, runnerTypes } from "./battle.js";
 import { expose } from "./thermal.js";
 import * as C from "./vendor/cannon-es.js";
 
-export const yardLimits = { left: -6, right: 6, back: -12, front: 8 };
+import { longYard, battleYard } from "./yard-layout.js";
+export const yardLimits = longYard;
 export const shapes = {
   runner: { size: [0.87, 1.65, 0.75], mass: 1.4 },
   arrow: { size: [0.14, 0.14, 1.0], mass: 0.55 },
@@ -51,7 +52,9 @@ export class DepthWorld {
     this.onImpact = onImpact;
     this.reset(false);
   }
-  reset(populate = true) {
+  reset(populate = true, battle = false) {
+    this.layout = battle ? battleYard : longYard;
+    const { center, length, back } = this.layout;
     this.world = new C.World({ gravity: vec([0, -9.81, 0]), allowSleep: true });
     this.world.broadphase = new C.SAPBroadphase(this.world);
     this.world.solver.iterations = 16;
@@ -91,12 +94,12 @@ export class DepthWorld {
       this.world.addBody(boundaryBody);
       return boundaryBody;
     };
-    this.ground = boundary([0, -0.5, -2], [6.3, 0.5, 10.3]);
+    this.ground = boundary([0, -0.5, center], [6.3, 0.5, length / 2 + 0.3]);
     this.ground.material = this.groundMaterial;
     this.flatGround = this.ground;
-    boundary([-6.15, 5, -2], [0.15, 6, 10.3]);
-    boundary([6.15, 5, -2], [0.15, 6, 10.3]);
-    boundary([0, 5, -12.15], [6.3, 6, 0.15]);
+    boundary([-6.15, 5, center], [0.15, 6, length / 2 + 0.3]);
+    boundary([6.15, 5, center], [0.15, 6, length / 2 + 0.3]);
+    boundary([0, 5, back - 0.15], [6.3, 6, 0.15]);
     boundary([0, 5, 8.15], [6.3, 6, 0.15]);
     if (!populate) return;
     this.add("ball", [-2, 0.49, 5.8]);
@@ -111,7 +114,7 @@ export class DepthWorld {
       this.add("domino", [3.55, 0.73, -4.4 - i * 0.93]);
   }
   resetBattle() {
-    this.reset(false);
+    this.reset(false, true);
     this.battle = newBattle();
     for (const [x, z] of [
       [-4.6, -4],
@@ -159,14 +162,15 @@ export class DepthWorld {
   }
   crater(x, z) {
     const grid =
-      this.terrain || Array.from({ length: 25 }, () => Array(41).fill(0));
+      this.terrain ||
+      Array.from({ length: 25 }, () => Array(this.layout.rows).fill(0));
     for (let i = 1; i < 24; i++)
-      for (let j = 1; j < 40; j++) {
+      for (let j = 1; j < this.layout.rows - 1; j++) {
         const d = Math.hypot(i * 0.5 - 6 - x, 8 - j * 0.5 - z);
         const cut = craterDepth(d, 2.45, 1.85);
         if (cut > 0) {
           grid[i][j] = Math.max(-2.4, grid[i][j] - cut);
-          this.recovery.disturb(i * 41 + j, -grid[i][j]);
+          this.recovery.disturb(i * this.layout.rows + j, -grid[i][j]);
         }
       }
     if (this.recovery.cells.size) this.installTerrain(grid);
@@ -204,8 +208,9 @@ export class DepthWorld {
     const spec = shapes[kind],
       runner = kind === "runner" ? runnerTypes[variant] : null;
     const scale = runner?.scale ?? 1;
-    const shape = spec.size
-      ? new C.Box(vec(spec.size.map((n) => (n * scale) / 2)))
+    const size = runner?.size || spec.size;
+    const shape = size
+      ? new C.Box(vec(size.map((n) => (n * scale) / 2)))
       : spec.h
         ? new C.Cylinder(spec.r, spec.r, spec.h, 20)
         : new C.Sphere(spec.r);
@@ -455,7 +460,8 @@ export class DepthWorld {
     const dt = 1 / 120;
     if (
       this.recovery.advance((i, depth) => {
-        this.terrain[Math.floor(i / 41)][i % 41] = -depth || 0;
+        this.terrain[Math.floor(i / this.layout.rows)][i % this.layout.rows] =
+          -depth || 0;
       })
     ) {
       this.installTerrain(this.recovery.cells.size ? this.terrain : null);
@@ -550,17 +556,33 @@ export class DepthWorld {
     };
   }
   restore(data) {
-    this.reset(false);
+    this.reset(false, data.key === "battle");
     this.laserMode = data.laserMode === "burn" ? "burn" : "freeze";
     this.arrowType = Object.hasOwn(arrowTypes, data.arrowType)
       ? data.arrowType
       : "foam";
     if (data.key === "battle") this.battle = { ...newBattle(), ...data.battle };
     if (data.terrain) {
-      this.installTerrain(data.terrain.map((row) => [...row]));
+      const rows = this.layout.rows,
+        savedRows = data.terrain[0].length;
+      const terrain = data.terrain.map((row) =>
+        Array.from({ length: rows }, (_, j) => row[j] ?? 0),
+      );
+      this.installTerrain(terrain);
+      let recovery = data.recovery;
+      if (recovery && savedRows !== rows) {
+        recovery = {
+          ...recovery,
+          cells: recovery.cells.map(([i, depth, start]) => [
+            Math.floor(i / savedRows) * rows + (i % savedRows),
+            depth,
+            start,
+          ]),
+        };
+      }
       this.recovery.restore(
-        data.recovery,
-        data.terrain.flat().map((h) => -h),
+        recovery,
+        terrain.flat().map((h) => -h),
       );
     }
     this.mode = data.mode === "grab" ? "grab" : "throw";

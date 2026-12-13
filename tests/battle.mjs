@@ -84,7 +84,7 @@ test("battle runners advance, freeze, breach the gate and restart", () => {
   s.startWave();
   step(s, 180);
   const bot = s.parts.find((b) => b.kind === "runner");
-  assert.ok(bot.position.z > -10);
+  assert.ok(bot.position.z > s.layout.back + 3.5);
   s.step(bot);
   const frozen = bot.position.clone();
   step(s, 200);
@@ -112,7 +112,7 @@ test("a robot falling into a crater counts as stopped, and three cleared waves w
     for (const b of s.parts.filter((p) => p.kind === "runner")) s.defeat(b);
     assert.notEqual(s.battle.phase, "lost");
   }
-  assert.equal(s.battle.stopped, 15);
+  assert.equal(s.battle.stopped, 17);
   assert.equal(s.won, true);
 });
 
@@ -250,4 +250,58 @@ test("a Bulwark breach does double damage and an overrun gate stops at zero", ()
     assert.equal(s.battle.gate, after);
     assert.equal(s.battle.phase, after ? "active" : "lost");
   }
+});
+
+test("Skimmers cross pits in the air and fall to one Foam hit", () => {
+  const s = new DepthWorld();
+  s.resetBattle();
+  s.startWave();
+  s.battle.remaining = 0;
+  const flyer = s.piece("runner", [0, 2.45, -12.3], 0, "skimmer");
+  s.crater(0, -10);
+  step(s, 450);
+  assert.ok(flyer.position.z > -8 && flyer.position.y > 2);
+  s.resolveShot({ arrowType: "foam" }, { body: flyer, point: flyer.position });
+  assert.equal(s.battle.stopped, 1);
+});
+
+test("Vipers weave at ground level, retain damage on reload and can fall into pits", () => {
+  const s = new DepthWorld();
+  s.resetBattle();
+  s.startWave();
+  s.battle.remaining = 0;
+  const snake = s.piece("runner", [0, 0.27, -12.3], 0, "viper");
+  const xs = [];
+  for (let i = 0; i < 440; i++) {
+    s.step();
+    xs.push(snake.position.x);
+  }
+  assert.ok(Math.max(...xs) - Math.min(...xs) > 0.85);
+  assert.ok(snake.position.y > 0.2 && snake.position.y < 0.32);
+  s.resolveShot({ arrowType: "foam" }, { body: snake, point: snake.position });
+  s.restore(save(s));
+  const survivor = s.parts.find((p) => p.variant === "viper");
+  assert.equal(survivor.health, 1);
+  s.crater(survivor.position.x, survivor.position.z);
+  step(s, 120);
+  assert.equal(s.battle.stopped, 1);
+});
+
+test("the 22 m battle field supports far-edge craters and preserves older 20 m crater timers", () => {
+  const s = new DepthWorld();
+  assert.equal(s.layout.length, 20);
+  s.crater(1, -8);
+  step(s, 1020);
+  const legacy = save(s);
+  legacy.key = "battle";
+  s.restore(legacy);
+  assert.equal(s.layout.length, 22);
+  assert.equal(s.terrain[14][32], legacy.terrain[14][32]);
+  s.crater(-2, -13);
+  const ball = s.add("ball", [-2, 0.55, -13]);
+  step(s, 300);
+  assert.equal(s.terrain[14][32], 0);
+  assert.ok(s.terrain[8][42] < -1 && ball.position.y < -0.6);
+  step(s, 1020);
+  assert.equal(s.terrain, null);
 });

@@ -1,7 +1,25 @@
-// Robot runners advance on simulation time so pause and slow motion work
+// Enemies advance on simulation time so pause and slow motion work
 // the same way for their movement, spawns, projectile flight and the gate.
 const lanes = [-2.7, 0.3, 3.1, -1.3, 2.1, -3.8, 1.2];
 export const runnerTypes = {
+  skimmer: {
+    name: "Skimmer",
+    gateDamage: 1,
+    health: 1,
+    speed: 1.32,
+    scale: 1,
+    color: 0x388de1,
+    size: [1.48, 0.46, 0.85],
+  },
+  viper: {
+    name: "Viper",
+    gateDamage: 1,
+    health: 2,
+    speed: 1.18,
+    scale: 1,
+    color: 0x9bc935,
+    size: [0.69, 0.51, 1.52],
+  },
   scout: {
     name: "Scout",
     gateDamage: 1,
@@ -28,9 +46,9 @@ export const runnerTypes = {
   },
 };
 const waves = [
-  ["scout", "striker", "scout", "bulwark"],
-  ["striker", "scout", "bulwark", "scout", "striker"],
-  ["scout", "bulwark", "striker", "scout", "striker", "bulwark"],
+  ["scout", "skimmer", "striker", "bulwark", "viper"],
+  ["viper", "striker", "skimmer", "scout", "bulwark"],
+  ["skimmer", "viper", "bulwark", "scout", "striker", "viper", "bulwark"],
 ];
 export function newBattle() {
   return {
@@ -58,12 +76,19 @@ export function advanceBattle(sim, dt) {
     const x = lanes[b.spawned % lanes.length];
     const roster = waves[b.wave - 1];
     const variant = roster[roster.length - b.remaining];
-    const bot = sim.piece("runner", [x, 1.05, -10.3], 0, variant);
+    const height =
+      variant === "skimmer" ? 2.45 : variant === "viper" ? 0.27 : 1.05;
+    const bot = sim.piece(
+      "runner",
+      [x, height, sim.layout.back + 1.7],
+      0,
+      variant,
+    );
     bot.lane = x;
     bot.stride = b.spawned * 1.7;
     b.spawned++;
     b.remaining--;
-    b.timer = Math.max(1.5, 3.1 - 0.35 * b.wave);
+    b.timer = Math.max(1.5, 2.9 - 0.34 * b.wave);
   }
   for (const bot of sim.parts.filter((p) => p.kind === "runner")) {
     if (bot.position.y < 0.05) {
@@ -82,10 +107,23 @@ export function advanceBattle(sim, dt) {
     if (bot.frost || sim.held?.body === bot) continue;
     bot.stun = Math.max(0, (bot.stun || 0) - dt);
     if (bot.stun) continue;
-    const pace = (0.76 + b.wave * 0.19) * runnerTypes[bot.variant].speed,
+    const pace = (0.82 + b.wave * 0.21) * runnerTypes[bot.variant].speed,
       x = bot.position.x;
-    const lane =
-      bot.lane + (0.15 - bot.lane) * Math.max(0, (bot.position.z + 10) / 17);
+    const start = sim.layout.back + 1.7;
+    const progress = Math.max(
+      0,
+      Math.min(1, (bot.position.z - start) / (6.05 - start)),
+    );
+    let lane = bot.lane + (0.15 - bot.lane) * progress;
+    if (bot.variant === "skimmer") {
+      const altitude = 2.45 + 0.29 * Math.sin(bot.stride * 0.42);
+      bot.velocity.y =
+        Math.max(-2.2, Math.min(2.2, (altitude - bot.position.y) * 3.5)) +
+        9.81 * dt;
+      lane += 0.42 * Math.sin(bot.stride * 0.28);
+    } else if (bot.variant === "viper") {
+      lane += 1.15 * Math.sin(bot.stride * 0.36);
+    }
     bot.wakeUp();
     bot.velocity.x = Math.max(-1.5, Math.min(1.5, (lane - x) * 1.5));
     bot.velocity.z = pace;

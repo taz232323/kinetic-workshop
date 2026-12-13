@@ -2,6 +2,7 @@ import { runnerTypes } from "./battle.js";
 import { arrowTypes } from "./arrow-types.js";
 import * as T from "./vendor/three.module.min.js";
 import { PalmEffects } from "./palm-effects.js";
+import { longYard, battleYard } from "./yard-layout.js";
 import { shapes } from "./yard-physics.js";
 
 const palette = {
@@ -63,7 +64,7 @@ function canvasMap(w, h, draw) {
   tex.anisotropy = 4;
   return new T.MeshStandardMaterial({ map: tex, roughness: 0.89 });
 }
-let crateSkin, ballSkin, floorSkin;
+let crateSkin, ballSkin;
 function surfaces() {
   if (crateSkin) return;
   crateSkin = canvasMap(192, 192, (c, w, h) => {
@@ -126,7 +127,9 @@ function surfaces() {
       c.stroke();
     }
   });
-  floorSkin = canvasMap(768, 1280, (c, w, h) => {
+}
+function floorMaterial(length) {
+  return canvasMap(768, length * 64, (c, w, h) => {
     c.fillStyle = "#bfcbbd";
     c.fillRect(0, 0, w, h);
     for (let i = 0; i < 15000; i++) {
@@ -209,6 +212,90 @@ function thermalMaterial(original, stage) {
   thermalMaterials.set(key, material);
   return material;
 }
+function oval(parent, color, x, y, z, rx, ry, rz) {
+  const part = mesh(
+    parent,
+    geo("creature-shell", () => new T.SphereGeometry(1, 14, 10)),
+    mat(color),
+    x,
+    y,
+    z,
+  );
+  part.scale.set(rx, ry, rz);
+  return part;
+}
+
+function skimmerModel(p, color) {
+  const shell = 0x233c57;
+  oval(p, shell, 0, 0, 0, 0.27, 0.19, 0.46);
+  oval(p, color, 0, 0.09, 0.01, 0.24, 0.17, 0.39);
+  oval(p, 0xa5f8ff, 0, 0.045, 0.35, 0.19, 0.09, 0.09);
+  p.userData.wings = [-1, 1].map((side) => {
+    const hinge = new T.Group();
+    hinge.position.set(side * 0.17, 0.06, -0.03);
+    p.add(hinge);
+    const wing = oval(hinge, color, side * 0.28, 0, -0.09, 0.36, 0.055, 0.19);
+    wing.rotation.y = side * 0.3;
+    oval(hinge, 0x8fe3ff, side * 0.47, 0.025, -0.18, 0.17, 0.038, 0.105);
+    const fin = oval(p, shell, side * 0.16, 0.06, -0.34, 0.09, 0.13, 0.21);
+    fin.rotation.z = -side * 0.5;
+    return hinge;
+  });
+  return p;
+}
+
+function viperModel(p, color) {
+  p.userData.segments = [];
+  for (let i = 0; i < 7; i++) {
+    const section = new T.Group(),
+      taper = 1 - i / 8;
+    section.position.z = 0.43 - i * 0.19;
+    p.add(section);
+    p.userData.segments.push(section);
+    oval(
+      section,
+      i % 2 ? 0x538754 : color,
+      0,
+      -0.09,
+      0,
+      0.22 * taper + 0.045,
+      0.14 * taper + 0.035,
+      0.205,
+    );
+    if (i % 2 === 0)
+      oval(
+        section,
+        0xf5d96d,
+        0,
+        0.02 * taper,
+        0.015,
+        0.12 * taper,
+        0.047,
+        0.095,
+      );
+  }
+  const head = p.userData.segments[0];
+  oval(head, color, 0, 0.06, 0.12, 0.29, 0.185, 0.25);
+  for (const side of [-1, 1]) {
+    oval(head, 0x2b4338, side * 0.18, 0.15, 0.225, 0.07, 0.065, 0.071);
+    oval(head, 0xffdb58, side * 0.19, 0.167, 0.26, 0.039, 0.039, 0.04);
+    const tongue = box(
+      head,
+      0.032,
+      0.027,
+      0.13,
+      0xe56a64,
+      side * 0.028,
+      0.004,
+      0.4,
+    );
+    tongue.rotation.y = side * 0.32;
+  }
+  p.userData.armor = [-1, 1].map((side) =>
+    oval(head, 0xffed9c, side * 0.065, 0.228, 0.115, 0.043, 0.022, 0.049),
+  );
+  return p;
+}
 function partModel(b) {
   const p = new T.Group(),
     s = shapes[b.kind],
@@ -231,6 +318,8 @@ function partModel(b) {
   } else if (k === "runner") {
     const type = runnerTypes[b.variant];
     p.scale.setScalar(type.scale);
+    if (b.variant === "skimmer") return skimmerModel(p, type.color);
+    if (b.variant === "viper") return viperModel(p, type.color);
     const enamel = type.color,
       shell = 0x334849,
       mint = 0x69f7cf;
@@ -334,21 +423,23 @@ function partModel(b) {
   }
   return p;
 }
-function environment(scene) {
+function environment(scene, { length, center, back, rows }) {
   const { ink, steel, cream, yellow, green } = palette;
-  for (const x of [-6.08, 6.08]) box(scene, 0.16, 0.35, 20.3, ink, x, -0.2, -2);
-  for (const z of [-12.08, 8.08]) box(scene, 12, 0.35, 0.16, ink, 0, -0.2, z);
+  for (const x of [-6.08, 6.08])
+    box(scene, 0.16, 0.35, length + 0.3, ink, x, -0.2, center);
+  for (const z of [back - 0.08, 8.08])
+    box(scene, 12, 0.35, 0.16, ink, 0, -0.2, z);
   const floor = mesh(
     scene,
-    new T.PlaneGeometry(12, 20, 24, 40),
-    floorSkin.clone(),
+    new T.PlaneGeometry(12, length, 24, rows - 1),
+    floorMaterial(length),
     0,
     0.003,
-    -2,
+    center,
   );
   const fg = floor.geometry,
     indexes = [];
-  for (let j = 1; j <= 40; j++)
+  for (let j = 1; j < rows; j++)
     for (let i = 0; i < 24; i++) {
       const a = j * 25 + i;
       indexes.push(a, a + 1, a - 25, a + 1, a - 24, a - 25);
@@ -356,7 +447,7 @@ function environment(scene) {
   fg.setIndex(indexes);
   fg.setAttribute(
     "color",
-    new T.Float32BufferAttribute(new Float32Array(25 * 41 * 3).fill(1), 3),
+    new T.Float32BufferAttribute(new Float32Array(25 * rows * 3).fill(1), 3),
   );
   floor.material.vertexColors = true;
   floor.rotation.x = -Math.PI / 2;
@@ -367,17 +458,17 @@ function environment(scene) {
       box(scene, 0.34, 0.06, 0.54, 0x9ad9d5, x, 0.3, z);
     }
   for (const x of [-6.13, 6.13]) {
-    box(scene, 0.18, 0.23, 20.2, steel, x, 0.01, -2);
-    for (let z = -11.7; z < 8; z += 2) {
+    box(scene, 0.18, 0.23, length + 0.2, steel, x, 0.01, center);
+    for (let z = back + 0.3; z < 8; z += 2) {
       box(scene, 0.22, 0.24, 0.84, yellow, x, 0.02, z);
     }
   }
-  box(scene, 12.4, 0.35, 0.23, steel, 0, 0.08, -12.15);
+  box(scene, 12.4, 0.35, 0.23, steel, 0, 0.08, back - 0.15);
   // A perimeter fence and hoist frame the playable lane.
   for (let x = -6; x <= 6; x += 2)
-    box(scene, 0.1, 1.4, 0.1, ink, x, 0.7, -12.28);
+    box(scene, 0.1, 1.4, 0.1, ink, x, 0.7, back - 0.28);
   for (const y of [0.35, 0.98, 1.37])
-    box(scene, 12.15, 0.055, 0.08, steel, 0, y, -12.28);
+    box(scene, 12.15, 0.055, 0.08, steel, 0, y, back - 0.28);
   for (const x of [-5.95, -4]) {
     box(scene, 0.13, 0.16, 1.22, green, x, 4.68, 1.8);
   }
@@ -401,7 +492,7 @@ function environment(scene) {
   for (const [w, d, x, z] of [
     [84, 180, -48, -2],
     [84, 180, 48, -2],
-    [12, 80, 0, -52],
+    [12, 80, 0, back - 40],
     [12, 80, 0, 48],
   ]) {
     const apron = mesh(
@@ -559,10 +650,11 @@ export class YardView {
     });
     sun.shadow.normalBias = 0.025;
     sun.shadow.bias = -0.00025;
-    this.floor = environment(this.scene);
+    this.layout = longYard;
+    this.environments = new Map();
     this.battleDecor = new T.Group();
     this.scene.add(this.battleDecor);
-    for (const z of [-10.9, 6.1]) {
+    for (const z of [battleYard.back + 1.1, 6.1]) {
       const color = z < 0 ? 0xff7353 : 0x4feac3;
       for (const x of [-5.1, 5.1]) {
         box(this.battleDecor, 0.4, 1.65, 0.5, 0x354c4a, x, 0.8, z);
@@ -574,10 +666,10 @@ export class YardView {
     // The far loading bays frame each incoming lane. Gate lights at the
     // near end show the remaining defense points directly in the playfield.
     const depot = this.battleDecor;
-    box(depot, 10.8, 2.7, 1.35, 0x455953, 0, 0.98, -12.98);
-    box(depot, 11.15, 0.21, 1.6, 0x32443e, 0, 2.42, -12.98);
+    box(depot, 10.8, 2.7, 1.35, 0x455953, 0, 0.98, battleYard.back - 0.98);
+    box(depot, 11.15, 0.21, 1.6, 0x32443e, 0, 2.42, battleYard.back - 0.98);
     for (const x of [-3.25, 0, 3.25]) {
-      box(depot, 2.48, 1.99, 0.16, 0x283e3d, x, 0.84, -12.22);
+      box(depot, 2.48, 1.99, 0.16, 0x283e3d, x, 0.84, battleYard.back - 0.22);
       for (let k = 0; k < 5; k++)
         box(
           depot,
@@ -587,9 +679,9 @@ export class YardView {
           k % 2 ? 0x5d746a : 0x688074,
           x,
           0.14 + k * 0.34,
-          -12.1,
+          battleYard.back - 0.1,
         );
-      box(depot, 1.55, 0.11, 0.13, 0xff9859, x, 2.03, -12.1);
+      box(depot, 1.55, 0.11, 0.13, 0xff9859, x, 2.03, battleYard.back - 0.1);
     }
     this.gateLights = [];
     for (let i = 0; i < 3; i++)
@@ -633,6 +725,7 @@ export class YardView {
     this.camera.aspect = w / h;
     const aspect = w / h;
     const target = new T.Vector3(0, 0.7, aspect < 1.35 ? -1.7 : 0.1);
+    target.z += this.layout.center - longYard.center;
     const direction = new T.Vector3(
       this.battleDecor.visible ? 0.18 : aspect < 1.35 ? 0.16 : 0.88,
       aspect < 1.35 ? 0.68 : 0.53,
@@ -650,7 +743,7 @@ export class YardView {
     const tangent = Math.tan((this.camera.fov * Math.PI) / 360);
     let distance = 10;
     for (const x of [-6.2, 6.2])
-      for (const z of [-12.2, 8.2])
+      for (const z of [this.layout.back - 0.2, 8.2])
         for (const y of [0, 1.5]) {
           const p = new T.Vector3(x, y, z).sub(target);
           distance = Math.max(
@@ -674,6 +767,18 @@ export class YardView {
   }
   prepare(s) {
     this.battleDecor.visible = !!s.battle;
+    if (!this.floor || this.layout !== s.layout) {
+      if (this.floor) this.floor.parent.visible = false;
+      this.layout = s.layout;
+      if (!this.environments.has(s.layout)) {
+        const group = new T.Group();
+        this.scene.add(group);
+        this.environments.set(s.layout, environment(group, s.layout));
+      }
+      this.floor = this.environments.get(s.layout);
+      this.floor.parent.visible = true;
+      this.terrainVersion = -1;
+    }
     if (s.battle)
       this.gateLights.forEach(
         (lamp, i) =>
@@ -687,9 +792,9 @@ export class YardView {
       this.terrainVersion = s.terrainVersion;
       const g = this.floor.geometry,
         { position, color } = g.attributes;
-      for (let j = 0; j <= 40; j++)
+      for (let j = 0; j < this.layout.rows; j++)
         for (let i = 0; i <= 24; i++) {
-          const h = s.terrain?.[i][40 - j] || 0,
+          const h = s.terrain?.[i][this.layout.rows - 1 - j] || 0,
             n = j * 25 + i,
             t = Math.min(1, -h * 1.2);
           position.setZ(n, h);
@@ -731,6 +836,15 @@ export class YardView {
           (leg, i) =>
             (leg.rotation.x = Math.sin(b.stride + i * Math.PI) * 0.47),
         );
+      m.userData.wings?.forEach((wing, i) => {
+        wing.rotation.z =
+          (i ? 1 : -1) * (0.15 + 0.48 * Math.sin(b.stride * 2.5));
+      });
+      m.userData.segments?.forEach((segment, i) => {
+        const phase = b.stride * 0.8 - i * 0.67;
+        segment.position.x = Math.sin(phase) * (0.07 + i * 0.012);
+        segment.rotation.y = Math.cos(phase) * 0.24;
+      });
       m.position.copy(b.position);
       m.quaternion.copy(b.quaternion);
       m.updateMatrixWorld(true);
@@ -769,7 +883,7 @@ export class YardView {
     )
       this.ray.ray.at(100, p);
     p.x = Math.max(-5.7, Math.min(5.7, p.x));
-    p.z = Math.max(-11.7, Math.min(7.7, p.z));
+    p.z = Math.max(this.layout.back + 0.3, Math.min(7.7, p.z));
     p.y = y;
     return p;
   }

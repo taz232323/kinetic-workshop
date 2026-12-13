@@ -8,7 +8,7 @@ From this directory, run `python3 -m http.server 8129 --bind 127.0.0.1 --directo
 
 ## Battle Yard
 
-The opening map is a three-wave defense game. Select **Start wave 1** and defend the mint gate. It has three points. Scouts and Strikers cost one on breach, and Bulwarks cost two. Start the next wave when ready. In Bow mode, hold the mouse or touch the yard, aim while drawing, then release. Hand tracking and the B key also work. Each wave mixes fast teal Scouts (1 Foam hit), orange Strikers (2), and slow purple Bulwarks (4). Lit chest segments show remaining health, and the bow sight identifies the robot under your aim. A direct Shockwave deals 2 damage and Blast deals 3 within its radius. Falling into a crater stops any robot. Saved builds include the wave, robot health, and crater recovery timers.
+The opening map is a three-wave defense game. Select **Start wave 1** and defend the mint gate. It has three points. Bulwarks cost two points on breach. Other enemies cost one. Start the next wave when ready. In Bow mode, hold the mouse or touch the yard, aim while drawing, then release. Hand tracking and the B key also work. All three waves cross a 22 m yard. Blue Skimmers fly over pits and take one Foam hit. Lime Vipers weave along the ground and take two. They join fast teal Scouts (1), orange Strikers (2), and slow purple Bulwarks (4). Lit chest segments show remaining health, and the bow sight identifies the robot under your aim. A direct Shockwave deals 2 damage and Blast deals 3 within its radius. A ground enemy that falls into a crater counts as stopped. Saved builds include the wave, robot health, and crater recovery timers.
 
 ## Long Yard
 

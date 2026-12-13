@@ -757,7 +757,7 @@ $("help").onclick = () => {
   if (inDepth && yard.sim.battle)
     row(
       "Battle Yard",
-      "Start a wave and defend the mint gate from advancing robots. The gate has three points. A Bulwark breach costs two points and other breaches cost one. Clear three waves to win. Teal Scouts are fast and take one Foam hit. Orange Strikers take two. Purple Bulwarks are slow and take four. Lit chest segments show remaining health. Craters can stop any type.",
+      "Defend the mint gate across the 22 m field. The gate has three points. A Bulwark breach costs two points and other breaches cost one. Clear three waves to win. Teal Scouts are fast and take one Foam hit. Orange Strikers take two. Purple Bulwarks are slow and take four. Blue Skimmers fly over craters and take one Foam hit. Lime Vipers weave along the ground and take two. Aim at a creature to see its health.",
     );
   const bowGuide = row(
     "Bow · index + pinky",
