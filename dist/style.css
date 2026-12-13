@@ -617,3 +617,49 @@ dialog p {
 #world.tool-cursor {
   cursor: none;
 }
+#yard3d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.depth-yard #world {
+  position: relative;
+  background: transparent;
+  height: clamp(380px, 56vh, 700px);
+}
+#depthModes {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid #a9ad9c;
+  border-radius: 7px;
+  background: #fbfaf1;
+}
+#depthModes[hidden] {
+  display: none;
+}
+#depthModes button {
+  min-height: 29px;
+  padding: 4px 10px;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+}
+#depthModes button[aria-pressed="true"] {
+  background: var(--gold);
+  color: var(--ink);
+}
+@media (max-width: 650px) {
+  .depth-yard #world {
+    height: clamp(300px, 52dvh, 480px);
+  }
+  #depthModes {
+    left: 6px;
+    bottom: 6px;
+  }
+}

@@ -72,11 +72,16 @@
             aria-label="Reset scene"
           ></button>
         </div>
+        <canvas id="yard3d" aria-hidden="true" hidden></canvas>
         <canvas
           id="world"
           tabindex="0"
           aria-label="Interactive physics sandbox. Drag to throw, or flick across a piece."
         ></canvas>
+        <div id="depthModes" aria-label="3D interaction mode" hidden>
+          <button id="throwMode">Aim throw</button
+          ><button id="grabMode">Grab</button>
+        </div>
         <div id="toast" role="status"></div>
       </section>
       <section class="tray">

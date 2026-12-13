@@ -17,6 +17,7 @@ export function gesture(points, held, aspect = 1) {
     y: tip.y,
     pinched: ratio < (held ? 0.48 : 0.32),
     ratio,
+    palm,
   };
 }
 
@@ -117,6 +118,7 @@ export class HandTracker {
     return {
       ...this.filtered,
       aspect,
+      palm: g.palm,
       pinched: this.held,
       ready: this.ready,
       canFlick: this.ready && !this.held && g.ratio >= 0.48 && !resumed,

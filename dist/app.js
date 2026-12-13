@@ -1,6 +1,7 @@
 import { Sandbox, scenes, catalog, floorY } from "./physics.js";
-import { thumbnail, renderWorld } from "./art.js";
+import { thumbnail, renderWorld, paintGrabber } from "./art.js";
 import { startHands, mapHand } from "./hands.js";
+import { DepthYard } from "./depth-yard.js";
 const $ = (id) => document.getElementById(id),
   canvas = $("world"),
   ctx = canvas.getContext("2d");
@@ -51,6 +52,66 @@ let editTool = null,
   activeName = "",
   holdOwner = null;
 const world = new Sandbox(normalWidth(), effect);
+let yard,
+  inDepth = false,
+  handPalm = null;
+const depthScene = {
+  title: "Long Yard",
+  menu: "Long yard · 3D",
+  goal: "Hit the striped drum",
+};
+function info() {
+  return inDepth ? depthScene : scenes[world.key];
+}
+function key() {
+  return inDepth ? "depth" : world.key;
+}
+function held() {
+  return inDepth ? yard.sim.held : world.drag;
+}
+function uv(p) {
+  return {
+    x: (p.x - view.left) / (view.right - view.left),
+    y: (p.y - view.top) / (view.bottom - view.top),
+  };
+}
+function begin(p, t, hand = false) {
+  return inDepth
+    ? yard.begin(uv(p), t, hand ? handPalm : null, hand, paused)
+    : world.grab(p, hand ? 8 / view.scale : 0);
+}
+function modeControls() {
+  $("depthModes").hidden = !inDepth;
+  if (inDepth) {
+    for (const [id, mode] of [
+      ["throwMode", "throw"],
+      ["grabMode", "grab"],
+    ])
+      $(id).setAttribute("aria-pressed", yard.sim.mode === mode);
+  }
+  if (inDepth)
+    $("inputHint").textContent =
+      yard.sim.mode === "throw"
+        ? camera
+          ? "Pinch a piece, point down the yard, then open to throw."
+          : "Drag a piece toward a target, then release to throw."
+        : camera
+          ? "Pinch to move. Push your hand toward the camera to reach deeper."
+          : "Drag to lift. Scroll while holding to move deeper or closer.";
+  else
+    $("inputHint").innerHTML = camera
+      ? "<b>PINCH</b> to grab <i></i><b>OPEN</b> to release <i></i><b>FLICK</b> to push"
+      : "<b>DRAG</b> to grab <i></i><b>RELEASE</b> to throw <i></i><b>SWIPE</b> to flick";
+}
+for (const [id, mode] of [
+  ["throwMode", "throw"],
+  ["grabMode", "grab"],
+])
+  $(id).onclick = () => {
+    cancelHold();
+    yard.sim.mode = mode;
+    modeControls();
+  };
 function toast(text, time = 1900) {
   clearTimeout(toastId);
   $("toast").textContent = text;
@@ -60,7 +121,7 @@ function toast(text, time = 1900) {
 function effect(kind, p, speed) {
   const now = performance.now();
   if (kind === "win") toast("Challenge complete!", 3400);
-  if (kind === "win" || kind === "flick" || speed > 8) {
+  if (!inDepth && (kind === "win" || kind === "flick" || speed > 8)) {
     const n = kind === "win" ? 85 : 6;
     for (let i = 0; i < n && fx.length < 180; i++)
       fx.push({
@@ -100,6 +161,13 @@ try {
   if (Object.hasOwn(reachModes, saved)) reachMode = saved;
 } catch {}
 function playBounds() {
+  if (inDepth)
+    return {
+      x: view.left,
+      y: view.top,
+      width: view.right - view.left,
+      height: view.bottom - view.top,
+    };
   const top = Math.max(-350, view.top + 3 / view.scale);
   return { x: 0, y: top, width: world.width, height: floorY - top };
 }
@@ -108,6 +176,7 @@ function fit() {
     dpr = Math.min(2, devicePixelRatio || 1);
   canvas.width = Math.round(r.width * dpr);
   canvas.height = Math.round(r.height * dpr);
+  if (inDepth) yard.resize(r.width, r.height);
   const scale = Math.min(
       r.width / world.width,
       r.height / (innerWidth < 650 ? 385 : 358),
@@ -134,12 +203,10 @@ function loc(e) {
   return coord(e.clientX - r.left, e.clientY - r.top);
 }
 function sync() {
-  const title = activeName || scenes[world.key].title;
+  const title = activeName || info().title;
   $("title").textContent = title;
-  $("scene").value = world.key;
-  $("goal").textContent = world.won
-    ? "Challenge complete ✓"
-    : scenes[world.key].goal;
+  $("scene").value = key();
+  $("goal").textContent = world.won ? "Challenge complete ✓" : info().goal;
   $("live").textContent = paused ? "PAUSED" : "LIVE";
   $("live").parentElement.classList.toggle("paused", paused);
   $("pause").innerHTML = icon(paused ? "play" : "pause");
@@ -154,9 +221,10 @@ function sync() {
   $("audio").setAttribute("aria-label", sound ? "Mute sound" : "Enable sound");
   $("reset").innerHTML = icon("reset");
 }
-for (const [key, s] of Object.entries(scenes))
+for (const [key, s] of Object.entries({ depth: depthScene, ...scenes }))
   $("scene").add(new Option(s.menu, key));
 function cancelHold() {
+  yard?.cancel();
   world.release();
   holdOwner = null;
   swiping = false;
@@ -187,11 +255,41 @@ function startScene(key, snapshot = null, name = "") {
   savedScene = snapshot;
   paused = Boolean(snapshot?.paused);
   world.width = normalWidth();
-  snapshot ? world.restore(snapshot) : world.reset(key);
+  inDepth = key === "depth";
+  if (inDepth) {
+    try {
+      yard ??= new DepthYard($("yard3d"), toast, (speed) => {
+        if (sound) effect("impact", { x: 0, y: 0 }, speed);
+      });
+      yard.reset(snapshot);
+    } catch (error) {
+      console.error(error);
+      inDepth = false;
+      key = "wreck";
+      snapshot = null;
+      activeName = "";
+      savedScene = null;
+      toast("3D needs WebGL. Opening the tower yard.", 4300);
+    }
+  }
+  if (!inDepth) {
+    if (snapshot) world.restore(snapshot);
+    else world.reset(key);
+  }
+  $("yard3d").hidden = !inDepth;
+  canvas.closest(".arena").classList.toggle("depth-yard", inDepth);
+  modeControls();
   fit();
   sync();
 }
 function place(p) {
+  if (inDepth && (editTool || selection)) {
+    const done = editTool
+      ? yard.edit(uv(p), editTool)
+      : yard.place(uv(p), selection, angle);
+    if (done) select(null);
+    return true;
+  }
   if (editTool) {
     const b = world.hit(p);
     if (!b) {
@@ -268,6 +366,10 @@ for (const [k, part] of Object.entries(catalog)) {
 }
 let throwSamples = [];
 function releaseThrow(now) {
+  if (inDepth) {
+    yard.release(now, paused);
+    return;
+  }
   const recent = throwSamples.filter((s) => now - s.t < 105);
   if (!paused && world.drag && recent.length > 1) {
     const first = recent[0],
@@ -296,6 +398,15 @@ function releaseThrow(now) {
   world.release();
 }
 function track(p, t, swipe) {
+  if (inDepth) {
+    if (held())
+      yard.move(uv(p), t, paused, holdOwner === "hand" ? handPalm : null);
+    else if (swipe && last && !paused && !selection && !editTool)
+      yard.flick(uv(last.p), uv(p), t - last.t, t);
+    last = { p, t };
+    pointer = p;
+    return;
+  }
   if (world.drag) {
     if (paused) {
       const d = Matter.Vector.sub(p, world.drag.pointA),
@@ -317,6 +428,28 @@ function track(p, t, swipe) {
   last = { p, t };
   pointer = p;
 }
+canvas.addEventListener(
+  "wheel",
+  (e) => {
+    if (
+      !inDepth ||
+      !yard.grip ||
+      holdOwner !== "pointer" ||
+      yard.sim.mode !== "grab"
+    )
+      return;
+    e.preventDefault();
+    const delta =
+      e.deltaY *
+      (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1);
+    yard.grip.depth = Math.max(
+      -20,
+      Math.min(20, yard.grip.depth - delta * 0.018),
+    );
+    yard.move(uv(loc(e)), performance.now(), paused, null);
+  },
+  { passive: false },
+);
 canvas.onpointerdown = (e) => {
   if (pointerId !== null) return;
   e.preventDefault();
@@ -328,7 +461,7 @@ canvas.onpointerdown = (e) => {
   pointer = p;
   if (place(p)) return;
   holdOwner = "pointer";
-  swiping = !world.grab(p);
+  swiping = !begin(p, performance.now());
   throwSamples = [{ p, t: performance.now() }];
   last = { p, t: performance.now() };
 };
@@ -366,7 +499,7 @@ $("slow").onclick = () => {
   sync();
 };
 $("reset").onclick = () => {
-  startScene(world.key, savedScene, activeName);
+  startScene(key(), savedScene, activeName);
   toast("Scene reset");
 };
 $("audio").onclick = async () => {
@@ -445,6 +578,11 @@ function row(label, info) {
 }
 $("help").onclick = () => {
   panel("Workshop controls");
+  if (inDepth)
+    row(
+      "3D yard",
+      "In Aim throw, hold a piece and point at its destination. The dotted arc shows its flight. Release to launch. In Grab, drag to lift. Scroll while holding a piece, or push a pinched hand toward the webcam, to move it deeper. Place parts on the floor or on other parts.",
+    );
   row("Grab", "Drag a piece and release it while moving to throw.");
   row("Flick", "Start a swipe in empty space and sweep through a piece.");
   row(
@@ -488,14 +626,17 @@ function readBuilds() {
 }
 $("save").onclick = () => {
   panel("Save this build");
-  const snapshot = { ...world.snapshot(), paused },
+  const snapshot = {
+      ...(inDepth ? yard.sim.snapshot() : world.snapshot()),
+      paused,
+    },
     form = document.createElement("form"),
     label = document.createElement("label"),
     name = document.createElement("input"),
     button = document.createElement("button");
   label.textContent = "Build name";
   label.htmlFor = name.id = "buildName";
-  name.value = (activeName || scenes[world.key].title) + " build";
+  name.value = (activeName || info().title) + " build";
   name.maxLength = 46;
   name.required = true;
   button.className = "yellow";
@@ -550,7 +691,8 @@ $("load").onclick = () => {
 };
 function handLost() {
   if (holdOwner === "hand") {
-    world.release();
+    if (inDepth) yard.cancel();
+    else world.release();
     holdOwner = null;
   }
   if (pointerId === null) {
@@ -575,9 +717,7 @@ function cameraState(on) {
     ? "Hands enabled"
     : "Enable hand tracking";
   $("camera").disabled = false;
-  $("inputHint").innerHTML = on
-    ? "<b>PINCH</b> to grab <i></i><b>OPEN</b> to release <i></i><b>FLICK</b> to push"
-    : "<b>DRAG</b> to grab <i></i><b>RELEASE</b> to throw <i></i><b>SWIPE</b> to flick";
+  modeControls();
 }
 $("camera").onclick = async () => {
   if (camera) {
@@ -596,6 +736,7 @@ $("camera").onclick = async () => {
           return;
         }
         if (g.relocated) handLost();
+        handPalm = g.palm;
         const first = !handVisible;
         handVisible = true;
         const p = mapHand(g, g.aspect, playBounds(), reachModes[reachMode]);
@@ -607,11 +748,12 @@ $("camera").onclick = async () => {
         if (g.pinched && !pinched) {
           last = null;
           throwSamples = [];
-          if (!place(p) && world.grab(p, 8 / view.scale)) holdOwner = "hand";
+          if (!place(p) && begin(p, now, true)) holdOwner = "hand";
         } else if (!g.pinched && pinched) {
           releaseThrow(now);
           holdOwner = null;
-          world.cooldown = now + 180;
+          if (inDepth) yard.cooldown = now + 180;
+          else world.cooldown = now + 180;
           last = null;
         }
         track(p, now, g.canFlick && !first);
@@ -666,7 +808,9 @@ document.addEventListener("keydown", (e) => {
   if (["q", "e"].includes(key)) {
     const turn = ((key === "q" ? -1 : 1) * Math.PI) / 12;
     if (selection && selection !== "dummy") angle += turn;
-    else if (world.drag && !world.drag.bodyB.plugin.art.group)
+    else if (inDepth && yard.sim.held && !yard.sim.held.body.group)
+      yard.turn(yard.sim.held.body, turn);
+    else if (!inDepth && world.drag && !world.drag.bodyB.plugin.art.group)
       Matter.Body.rotate(world.drag.bodyB, turn);
   }
 });
@@ -685,7 +829,7 @@ document.addEventListener("visibilitychange", () => {
     }
   }
 });
-startScene("wreck");
+startScene("depth");
 let prev = 0,
   acc = 0;
 function frame(now) {
@@ -694,7 +838,8 @@ function frame(now) {
   if (!paused && !modal.open) {
     acc += dt * (slow ? 0.25 : 1);
     while (acc >= 1 / 120) {
-      world.step();
+      if (inDepth) yard.sim.step();
+      else world.step();
       acc -= 1 / 120;
     }
     for (const f of fx) {
@@ -705,13 +850,21 @@ function frame(now) {
     }
     fx = fx.filter((f) => f.life > 0);
   }
-  const status = world.won
-    ? "Challenge complete ✓"
-    : world.marked
-      ? "Hit the marked piece"
-      : world.key === "domino"
-        ? "Tip every domino · " + world.tipped.size + "/10"
-        : scenes[world.key].goal;
+  const status = inDepth
+    ? yard.sim.won
+      ? "Target hit ✓"
+      : yard.sim.target
+        ? yard.sim.target.kind === "barrel"
+          ? "Hit the striped drum"
+          : "Hit the marked piece"
+        : "Free build"
+    : world.won
+      ? "Challenge complete ✓"
+      : world.marked
+        ? "Hit the marked piece"
+        : world.key === "domino"
+          ? "Tip every domino · " + world.tipped.size + "/10"
+          : info().goal;
   if ($("goal").textContent !== status) $("goal").textContent = status;
   const { dpr, scale, ox, oy } = view;
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * ox, dpr * oy);
@@ -723,8 +876,31 @@ function frame(now) {
     "tool-cursor",
     Boolean(showClaw && (!camera || holdOwner === "pointer")),
   );
-  const isClosed = holdOwner === "pointer" ? Boolean(world.drag) : pinched;
+  const isClosed = holdOwner === "pointer" ? Boolean(held()) : pinched;
   jaw += ((isClosed ? 1 : 0) - jaw) * (1 - Math.exp(-28 * dt));
+  if (inDepth) {
+    ctx.clearRect(
+      view.left - 1,
+      view.top - 1,
+      view.right - view.left + 2,
+      view.bottom - view.top + 2,
+    );
+    yard.view.draw(yard.sim, yard.trajectory());
+    if (pointer && showClaw) {
+      ctx.save();
+      ctx.translate(pointer.x, pointer.y);
+      ctx.scale(1 / scale, 1 / scale);
+      paintGrabber(
+        ctx,
+        jaw,
+        !held() && yard.pick(uv(pointer), camera),
+        Boolean(held()),
+      );
+      ctx.restore();
+    }
+    requestAnimationFrame(frame);
+    return;
+  }
   const canGrab =
     showClaw &&
     pointer &&

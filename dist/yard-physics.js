@@ -1,0 +1,313 @@
+import * as C from "./vendor/cannon-es.js";
+
+export const yardLimits = { left: -6, right: 6, back: -12, front: 8 };
+export const shapes = {
+  ball: { r: 0.48, mass: 1.6 },
+  crate: { size: [1.38, 1.38, 1.38], mass: 2.1 },
+  barrel: { r: 0.58, h: 1.5, mass: 2.2 },
+  beam: { size: [3.0, 0.27, 0.59], mass: 2.4 },
+  domino: { size: [0.24, 1.45, 0.68], mass: 0.65 },
+  pillar: { size: [0.38, 1.5, 0.6], mass: 1.1 },
+  head: { r: 0.35, mass: 0.7 },
+  torso: { size: [0.73, 0.92, 0.46], mass: 2 },
+  hip: { size: [0.61, 0.35, 0.44], mass: 1 },
+  arm: { size: [0.23, 0.54, 0.25], mass: 0.45 },
+  glove: { size: [0.21, 0.5, 0.23], mass: 0.38 },
+  thigh: { size: [0.28, 0.63, 0.31], mass: 0.78 },
+  boot: { size: [0.25, 0.6, 0.33], mass: 0.58 },
+};
+const vec = (a) => new C.Vec3(...a);
+export const halfHeight = (kind) => {
+  const s = shapes[kind];
+  return s.size ? s.size[1] / 2 : s.h ? s.h / 2 : s.r;
+};
+export function launchVelocity(from, to) {
+  const dx = to.x - from.x,
+    dz = to.z - from.z,
+    dy = to.y - from.y;
+  const time = Math.max(
+    0.42,
+    Math.min(1.65, 0.37 + Math.hypot(dx, dz) * 0.063 + Math.max(0, dy) * 0.08),
+  );
+  return {
+    velocity: new C.Vec3(
+      dx / time,
+      (dy + 4.905 * time * time) / time,
+      dz / time,
+    ),
+    time,
+  };
+}
+
+export class DepthWorld {
+  constructor(onHit = () => {}, onImpact = () => {}) {
+    this.onHit = onHit;
+    this.onImpact = onImpact;
+    this.reset(false);
+  }
+  reset(populate = true) {
+    this.world = new C.World({ gravity: vec([0, -9.81, 0]), allowSleep: true });
+    this.world.broadphase = new C.SAPBroadphase(this.world);
+    this.world.solver.iterations = 16;
+    this.world.defaultContactMaterial.friction = 0.49;
+    this.world.defaultContactMaterial.restitution = 0.12;
+    this.parts = [];
+    this.joints = [];
+    this.anchors = [];
+    this.group = 0;
+    this.target = null;
+    this.won = false;
+    this.shot = null;
+    this.held = null;
+    this.mode = "throw";
+    const boundary = (loc, half) => {
+      this.world.addBody(
+        new C.Body({
+          mass: 0,
+          position: vec(loc),
+          shape: new C.Box(vec(half)),
+        }),
+      );
+    };
+    boundary([0, -0.5, -2], [6.3, 0.5, 10.3]);
+    boundary([-6.15, 5, -2], [0.15, 6, 10.3]);
+    boundary([6.15, 5, -2], [0.15, 6, 10.3]);
+    boundary([0, 5, -12.15], [6.3, 6, 0.15]);
+    boundary([0, 5, 8.15], [6.3, 6, 0.15]);
+    if (!populate) return;
+    this.add("ball", [-2, 0.49, 5.8]);
+    this.add("ball", [0.1, 0.49, 5.55]);
+    this.add("dummy", [-4, 2.88, 1.8], 0, true);
+    this.add("crate", [3.75, 0.7, 1.3]);
+    this.add("crate", [3.75, 2.09, 1.3]);
+    for (const x of [-1.42, 0, 1.42]) this.add("crate", [x, 0.7, -6.6]);
+    for (const x of [-0.7, 0.7]) this.add("crate", [x, 2.09, -6.6]);
+    this.target = this.add("barrel", [0, 3.54, -6.6]);
+    for (let i = 0; i < 4; i++)
+      this.add("domino", [3.55, 0.73, -4.4 - i * 0.93]);
+  }
+  piece(kind, at, group = 0) {
+    const spec = shapes[kind];
+    const shape = spec.size
+      ? new C.Box(vec(spec.size.map((n) => n / 2)))
+      : spec.h
+        ? new C.Cylinder(spec.r, spec.r, spec.h, 20)
+        : new C.Sphere(spec.r);
+    const b = new C.Body({
+      mass: spec.mass,
+      shape,
+      position: vec(at),
+      angularDamping: 0.09,
+      linearDamping: 0.016,
+      sleepSpeedLimit: 0.08,
+      sleepTimeLimit: 0.5,
+    });
+    b.kind = kind;
+    b.group = group;
+    b.addEventListener("collide", ({ body, contact }) => {
+      const speed = Math.abs(contact.getImpactVelocityAlongNormal());
+      if (speed > 2 && (!body.mass || body.id > b.id)) this.onImpact(speed);
+      if (!this.shot || this.won || b !== this.target || body !== this.shot)
+        return;
+      if (speed < 0.45) return;
+      this.won = true;
+      this.onHit();
+    });
+    this.world.addBody(b);
+    this.parts.push(b);
+    return b;
+  }
+  joint(a, b, pa, pb, anchor = false) {
+    const c = anchor
+      ? new C.PointToPointConstraint(a, vec(pa), b, vec(pb))
+      : new C.ConeTwistConstraint(a, b, {
+          pivotA: vec(pa),
+          pivotB: vec(pb),
+          axisA: vec([0, 1, 0]),
+          axisB: vec([0, 1, 0]),
+          angle: b.kind === "head" ? 0.45 : 1.15,
+          twistAngle: 0.65,
+          collideConnected: false,
+        });
+    c.collideConnected = false;
+    this.world.addConstraint(c);
+    this.joints.push(c);
+    return c;
+  }
+  anchor(at) {
+    const a = new C.Body({ mass: 0, position: vec(at) });
+    this.world.addBody(a);
+    this.anchors.push(a);
+    return a;
+  }
+  add(kind, at, angle = 0, hanging = false) {
+    if (kind !== "dummy") {
+      const b = this.piece(kind, at);
+      b.quaternion.setFromEuler(0, angle, 0);
+      return b;
+    }
+    const [x, y, z] = at,
+      g = ++this.group;
+    const part = (k, dx, dy) => this.piece(k, [x + dx, y + dy, z], g);
+    const torso = part("torso", 0, 0),
+      head = part("head", 0, 0.79),
+      hip = part("hip", 0, -0.62);
+    this.joint(torso, head, [0, 0.46, 0], [0, -0.33, 0]);
+    this.joint(torso, hip, [0, -0.46, 0], [0, 0.16, 0]);
+    for (const side of [-1, 1]) {
+      const arm = part("arm", side * 0.49, 0.03),
+        glove = part("glove", side * 0.49, -0.49);
+      this.joint(torso, arm, [side * 0.36, 0.3, 0], [-side * 0.13, 0.27, 0]);
+      this.joint(arm, glove, [0, -0.27, 0], [0, 0.25, 0]);
+      const leg = part("thigh", side * 0.17, -1.1),
+        boot = part("boot", side * 0.17, -1.71);
+      this.joint(hip, leg, [side * 0.17, -0.17, 0], [0, 0.31, 0]);
+      this.joint(leg, boot, [0, -0.31, 0], [0, 0.3, 0]);
+    }
+    if (hanging)
+      this.joint(
+        this.anchor([x, y + 1.14, z]),
+        head,
+        [0, 0, 0],
+        [0, 0.35, 0],
+        true,
+      );
+    return torso;
+  }
+  detach(b) {
+    if (!b.group) return;
+    for (const joint of [...this.joints]) {
+      if (this.anchors.includes(joint.bodyA) && joint.bodyB.group === b.group)
+        this.removeJoint(joint);
+    }
+  }
+  removeJoint(c) {
+    this.world.removeConstraint(c);
+    this.joints.splice(this.joints.indexOf(c), 1);
+  }
+  remove(b) {
+    const removed = new Set(
+      b.group ? this.parts.filter((p) => p.group === b.group) : [b],
+    );
+    for (const c of [...this.joints])
+      if (removed.has(c.bodyA) || removed.has(c.bodyB)) this.removeJoint(c);
+    for (const item of removed) {
+      if (item === this.target) this.target = null;
+      if (item === this.shot) this.shot = null;
+      this.world.removeBody(item);
+    }
+    this.parts = this.parts.filter((p) => !removed.has(p));
+  }
+  hold(b, point) {
+    this.release();
+    this.detach(b);
+    b.wakeUp();
+    const anchor = new C.Body({
+      mass: 0,
+      type: C.Body.KINEMATIC,
+      position: point.clone(),
+    });
+    const pivot = b.pointToLocalFrame(point);
+    const joint = new C.PointToPointConstraint(
+      b,
+      pivot,
+      anchor,
+      new C.Vec3(),
+      800,
+    );
+    this.world.addBody(anchor);
+    this.world.addConstraint(joint);
+    this.held = { body: b, anchor, joint };
+    if (this.shot === b) this.shot = null;
+  }
+  move(to, paused) {
+    if (!this.held) return;
+    const { body, anchor } = this.held;
+    if (paused) {
+      const delta = to.vsub(anchor.position);
+      for (const b of body.group
+        ? this.parts.filter((b) => b.group === body.group)
+        : [body]) {
+        b.position.vadd(delta, b.position);
+        b.velocity.setZero();
+        b.angularVelocity.setZero();
+        b.aabbNeedsUpdate = true;
+      }
+    }
+    anchor.position.copy(to);
+    body.wakeUp();
+  }
+  release(velocity = null) {
+    if (!this.held) return;
+    const { body, anchor, joint } = this.held;
+    this.held = null;
+    this.world.removeConstraint(joint);
+    this.world.removeBody(anchor);
+    if (velocity) {
+      // Clear floor contact on liftoff so its friction impulse does not shorten the shot.
+      if (velocity.y > 0) {
+        body.updateAABB();
+        if (body.aabb.lowerBound.y < 0.012) {
+          body.position.y += 0.012 - body.aabb.lowerBound.y;
+          body.aabbNeedsUpdate = true;
+        }
+      }
+      body.velocity.copy(velocity);
+      body.wakeUp();
+      this.shot = body;
+    }
+  }
+  step() {
+    this.world.step(1 / 120);
+  }
+  snapshot() {
+    const bodies = [...this.parts, ...this.anchors];
+    return {
+      key: "depth",
+      version: 1,
+      mode: this.mode,
+      won: this.won,
+      target: this.parts.indexOf(this.target),
+      shot: this.parts.indexOf(this.shot),
+      parts: this.parts.map((b) => ({
+        kind: b.kind,
+        group: b.group,
+        p: b.position.toArray(),
+        q: b.quaternion.toArray(),
+        v: b.velocity.toArray(),
+        w: b.angularVelocity.toArray(),
+      })),
+      anchors: this.anchors.map((a) => a.position.toArray()),
+      joints: this.joints.map((c) => ({
+        a: bodies.indexOf(c.bodyA),
+        b: bodies.indexOf(c.bodyB),
+        pa: c.pivotA.toArray(),
+        pb: c.pivotB.toArray(),
+      })),
+    };
+  }
+  restore(data) {
+    this.reset(false);
+    this.mode = data.mode === "grab" ? "grab" : "throw";
+    for (const p of data.parts) {
+      const b = this.piece(p.kind, p.p, p.group);
+      b.quaternion.set(...p.q);
+      b.velocity.set(...p.v);
+      b.angularVelocity.set(...p.w);
+      this.group = Math.max(this.group, p.group);
+    }
+    for (const a of data.anchors) this.anchor(a);
+    const bodies = [...this.parts, ...this.anchors];
+    for (const j of data.joints)
+      this.joint(
+        bodies[j.a],
+        bodies[j.b],
+        j.pa,
+        j.pb,
+        j.a >= this.parts.length,
+      );
+    this.target = this.parts[data.target];
+    this.shot = this.parts[data.shot];
+    this.won = data.won;
+  }
+}

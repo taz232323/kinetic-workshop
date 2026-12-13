@@ -6,6 +6,12 @@ A browser physics playground with webcam, pointer, and touch controls. The parts
 
 From this directory, run `python3 -m http.server 8129 --bind 127.0.0.1 --directory dist`, then open http://localhost:8129. Camera use requires localhost or HTTPS.
 
+## Long Yard
+
+The opening scene is a 20-metre 3D yard. Hold a part in **Aim throw**, point at a destination, and release. The dotted arc previews the shot. In **Grab**, lift by dragging or pinching. Scroll while holding with a mouse, or move a pinched hand toward or away from the webcam, to change depth. Select a part from the bin to place it on the floor or stack it on a piece.
+
+The yard uses metres and a fixed 120 Hz physics step. In `dist/yard-physics.js`, positive Y points up and negative Z leads toward the far fence. Add parts and starting arrangements there. Their models, lighting, picking and camera framing live in `dist/yard-view.js`. The `DepthYard` controller shares the same hand tracking and build controls as the side-view scenes. The scene field in each saved build selects the matching simulation when loaded.
+
 ## Extend the game
 
 - **New scene.** Add an entry to `scenes` in `dist/physics.js`. Its setup receives a sandbox. Use `s.part('crate', x, y)`, `s.part('ball', x, y)`, or `s.dummy(x, y, true)` for a suspended dummy. The floor is at `floorY`; scale horizontal positions against `s.width`. Scene selection populates from the registry.
