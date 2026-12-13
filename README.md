@@ -2,6 +2,10 @@
 
 A browser physics playground with webcam, pointer, and touch controls. The parts bin and Build tools let you make an original scene, mark a target, and save named variations in this browser. The physics engine, hand model, fonts, and artwork all run locally once served.
 
+## Play the private game
+
+[Open Kinetic Workshop](https://kinetic-workshop-ragdoll-lab.harish128411.chatgpt.site/?mode=elemental) using an account with site access. Mouse and touch work immediately. Select **Enable hand tracking**, then **Use camera** to opt in. Your browser may also ask for camera permission. Video is processed on your device. **My builds** reads saves stored in the browser for this site address.
+
 ## Run locally
 
 From this directory, run `python3 -m http.server 8129 --bind 127.0.0.1 --directory dist`, then open http://localhost:8129. Camera use requires localhost or HTTPS.

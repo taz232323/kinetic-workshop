@@ -1036,13 +1036,29 @@ function cameraState(on) {
   $("camera").disabled = false;
   modeControls();
 }
-$("camera").onclick = async () => {
+$("camera").onclick = () => {
   if (camera) {
     stopCamera?.();
     stopCamera = null;
     cameraState(false);
     return;
   }
+  panel("Use your camera for hand tracking?");
+  const details = document.createElement("p");
+  details.textContent = "The game uses video to follow your hand movements on this device. You can turn the camera off at any time.";
+  const allow = document.createElement("button");
+  allow.className = "yellow";
+  allow.textContent = "Use camera";
+  allow.onclick = () => {
+    modal.close();
+    enableCamera();
+  };
+  const cancel = document.createElement("button");
+  cancel.textContent = "Play without camera";
+  cancel.onclick = () => modal.close();
+  body.append(details, cancel, allow);
+};
+async function enableCamera() {
   $("camera").disabled = true;
   $("camera").lastElementChild.textContent = "Starting camera…";
   try {
@@ -1183,7 +1199,7 @@ $("camera").onclick = async () => {
       5500,
     );
   }
-};
+}
 document.addEventListener("keydown", (e) => {
   if (
     modal.open ||
