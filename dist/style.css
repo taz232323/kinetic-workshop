@@ -798,3 +798,14 @@ dialog p {
     justify-content: space-between;
   }
 }
+
+#floodButton {
+  background: #d7f1ed;
+  border-color: #76aba7;
+  color: #155459;
+  min-width: 92px;
+  min-height: 34px;
+  font-size: 13px;
+  justify-content: center;
+}
+#floodButton:disabled { opacity: .68; }

@@ -176,3 +176,59 @@ test("pinch, peace sign, fist, brief bow poses and tracking loss cannot shoot", 
     );
   }
 });
+
+test("either hand can cast a flood with a sideways sweep or a wrist wave", () => {
+  for (const side of ["Left", "Right"])
+    for (const wrist of [false, true]) {
+      const tracker = new HandTracker(),
+        base = palm(side),
+        out = [];
+      for (let i = 0; i < 46; i++) {
+        const motion =
+          (side === "Left" ? -1 : 1) * Math.max(0, 1 - Math.abs(i - 30) / 7);
+        const points = base.map((p) => {
+          if (!wrist) return { ...p, x: p.x + 0.22 * motion };
+          const a = motion * 0.55,
+            dx = p.x - 0.5,
+            dy = p.y - 0.7;
+          return {
+            ...p,
+            x: 0.5 + dx * Math.cos(a) - dy * Math.sin(a),
+            y: 0.7 + dx * Math.sin(a) + dy * Math.cos(a),
+          };
+        });
+        out.push(tracker.sample(points, 1, i * 33, side));
+      }
+      const casts = out.filter((g) => g?.flood);
+      assert.equal(casts.length, 1);
+      assert.equal(casts[0].laser, null);
+      assert.equal(casts[0].bow, null);
+    }
+});
+test("jitter, one-way motion and tracking gaps don't cast a flood", () => {
+  for (const pattern of ["jitter", "swipe", "gap", "spike", "vertical"]) {
+    const tracker = new HandTracker(),
+      base = palm(),
+      casts = [];
+    for (let i = 0; i < 28; i++) {
+      let dx = 0.22 * Math.max(0, 1 - Math.abs(i - 12) / 8),
+        dy = 0;
+      if (pattern === "jitter") dx = 0.018 * Math.sin(i);
+      if (pattern === "swipe") dx = Math.min(0.24, i * 0.017);
+      if (pattern === "gap" && i === 12) tracker.miss();
+      if (pattern === "spike") dx = i === 12 ? 0.2 : 0;
+      if (pattern === "vertical") {
+        dy = dx;
+        dx = 0;
+      }
+      const g = tracker.sample(
+        base.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })),
+        1,
+        33 * i,
+        "Right",
+      );
+      if (g?.flood) casts.push(i);
+    }
+    assert.deepEqual(casts, [], pattern);
+  }
+});

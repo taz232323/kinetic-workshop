@@ -20,6 +20,8 @@ The yard uses metres and a fixed 120 Hz physics step. In `dist/yard-physics.js`,
 
 ## Tools on every map
 
+Wave a forward-facing open palm about one palm-width to either side and back within a second to send a breaking wall of water across the map. The crest lifts loose pieces and pushes enemies away from the gate. Press **G** or tap **Flood** for the same move. Recharge takes six simulation seconds.
+
 Choose **Freeze** or **Burn**, then face an open palm toward the webcam. Freeze holds a piece in place for four seconds after contact. Burn thaws it and consumes it with sustained exposure. With the mouse, point and hold **F**.
 
 For the bow, raise your index finger and pinky with the middle and ring fingers folded. Move your index fingertip to aim. When the sight turns green, curl just your pinky to release one arrow. A longer draw gives the arrow more speed. Opening your whole hand or losing tracking cancels the draw. With the mouse, aim and hold **B**, then release. Arrows collide with pieces and can trigger marked targets in both physics engines.

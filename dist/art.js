@@ -567,6 +567,68 @@ export function paintGrabber(c, jaw, available, holding) {
     1,
   );
 }
+function paintFlood(c, s) {
+  const { progress, height, age } = s.flood;
+  c.save();
+  c.beginPath();
+  c.rect(0, -200, s.width, floorY + 250);
+  c.clip();
+  c.translate(progress * s.width, floorY);
+  c.scale(Math.min(1.4, s.width / 800), height);
+  const water = c.createLinearGradient(0, -155, 0, 3);
+  water.addColorStop(0, "#d4fff6");
+  water.addColorStop(0.2, "#62d9dc");
+  water.addColorStop(0.6, "#0f99b2");
+  water.addColorStop(1, "#197f9c");
+  c.globalAlpha = 0.88 * Math.min(1, height * 3);
+  c.fillStyle = water;
+  const chop = 5 * Math.sin(age * 9);
+  c.beginPath();
+  c.moveTo(-192, 0);
+  c.bezierCurveTo(-112, -7, -89, -22, -59, -95);
+  c.bezierCurveTo(-33, -160 + chop, 9, -172 + chop, 22, -128 + chop);
+  c.bezierCurveTo(-9, -153 + chop, -17, -106, 1, -74);
+  c.bezierCurveTo(12, -45, 3, -15, 42, -1);
+  c.closePath();
+  c.fill();
+  c.strokeStyle = "#e1fff6";
+  c.lineWidth = 5;
+  c.lineCap = "round";
+  c.beginPath();
+  c.moveTo(-52, -109);
+  c.bezierCurveTo(-28, -163 + chop, 10, -168 + chop, 21, -129 + chop);
+  c.bezierCurveTo(9, -140 + chop, -1, -135, -6, -128);
+  c.stroke();
+  c.strokeStyle = "#7ae3e1";
+  c.lineWidth = 2;
+  for (let i = 0; i < 4; i++) {
+    c.beginPath();
+    c.moveTo(-145 + i * 13, -4 - i * 4);
+    c.quadraticCurveTo(
+      -66 + i * 7,
+      -18 - i * 7,
+      -42 + i * 7,
+      -82 - i * 9 + chop,
+    );
+    c.stroke();
+  }
+  c.fillStyle = "#edfff8";
+  for (let i = 0; i < 20; i++) {
+    const f = (i * 0.618 + age * 1.7) % 1;
+    c.beginPath();
+    c.ellipse(
+      2 + (i % 6) * 2 + f * 42,
+      -142 + chop - f * 83 + 112 * f * f + (i % 5) * 3,
+      1.7,
+      2.7,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    c.fill();
+  }
+  c.restore();
+}
 export function renderWorld(c, s, v, input, fx) {
   background(c, s, v);
   if (s.profile)
@@ -661,6 +723,7 @@ export function renderWorld(c, s, v, input, fx) {
     }
     c.restore();
   }
+  if (s.flood.active) paintFlood(c, s);
   for (const burst of s.bursts) {
     const t = burst.age / 0.65,
       quake = burst.type === "quake",

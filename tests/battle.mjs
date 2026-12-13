@@ -305,3 +305,44 @@ test("the 22 m battle field supports far-edge craters and preserves older 20 m c
   step(s, 1020);
   assert.equal(s.terrain, null);
 });
+
+test("flood front reaches enemies and crates in sequence and respects frozen bodies", () => {
+  const s = new DepthWorld();
+  s.resetBattle();
+  s.startWave();
+  s.battle.remaining = 0;
+  const near = s.piece("runner", [0, 0.84, 3], 0, "striker");
+  const far = s.add("crate", [1, 0.7, -8]);
+  const ice = s.add("ball", [3, 0.48, 0]);
+  s.setFrost(ice, 4);
+  assert.ok(s.flood.cast());
+  assert.equal(s.flood.cast(), false);
+  step(s, 92);
+  assert.ok(near.velocity.z < -2);
+  assert.ok(Math.abs(far.position.z + 8) < 0.02);
+  const snap = save(s);
+  s.restore(snap);
+  assert.equal(s.flood.age, snap.floodAge);
+  step(s, 185);
+  assert.ok(
+    s.parts.find(
+      (b) => b.kind === "crate" && b.position.x > 0 && b.position.x < 2,
+    ).position.z < -8.5,
+  );
+  assert.equal(s.parts.find((b) => b.kind === "ball").position.z, 0);
+  step(s, 450);
+  assert.ok(s.flood.cast());
+});
+test("a side-view flood lifts and carries a ball across the map", () => {
+  const s = new Sandbox(1000, () => {});
+  s.reset("empty");
+  const b = s.part("ball", 230, floorY - 23);
+  assert.ok(s.flood.cast());
+  step(s, 115);
+  assert.ok(b.position.x > 302);
+  assert.ok(b.position.y < floorY - 29);
+  s.restore(save(s));
+  assert.ok(s.flood.active);
+  step(s, 200);
+  assert.equal(s.flood.active, false);
+});

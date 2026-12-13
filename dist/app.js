@@ -10,6 +10,8 @@ const $ = (id) => document.getElementById(id),
   canvas = $("world"),
   ctx = canvas.getContext("2d");
 const icons = {
+  water:
+    "M2 17c4 0 5-4 7-8 2-4 6-5 9-2-4-1-5 3-3 6 2 3 4 4 7 4 M2 20q3-2 6 0t6 0t8 0",
   snow: "M12 2v20 M3.34 7l17.32 10 M3.34 17 20.66 7 M9 4l3 3 3-3 M9 20l3-3 3 3 M4 10l4-1-1-4 M20 14l-4 1 1 4 M4 14l4 1-1 4 M20 10l-4-1 1-4",
   flame:
     "M13 2c1 5-5 7-4 11-2-1-2-3-2-4-5 6-2 12 5 12 7 0 10-8 4-13 0 3-1 4-2 5 1-4 1-7-1-11z",
@@ -83,6 +85,12 @@ function canUseTool() {
     !editTool
   );
 }
+function castFlood() {
+  if (!canUseTool() || pointerBow || bowAim || !simulation().flood.cast())
+    return;
+  toast("Flood released", 1000);
+}
+$("floodButton").onclick = castFlood;
 function fireBow(draw) {
   if (!draw || !canUseTool()) return;
   const type = simulation().arrowType;
@@ -759,6 +767,10 @@ $("help").onclick = () => {
       "Battle Yard",
       "Defend the mint gate across the 22 m field. The gate has three points. A Bulwark breach costs two points and other breaches cost one. Clear three waves to win. Teal Scouts are fast and take one Foam hit. Orange Strikers take two. Purple Bulwarks are slow and take four. Blue Skimmers fly over craters and take one Foam hit. Lime Vipers weave along the ground and take two. Aim at a creature to see its health.",
     );
+  row(
+    "Flood · wave",
+    "Face an open palm toward the camera. Sweep it sideways about one palm-width and back in one quick wave. Water surges down the 3D yard or across a side-view map. Flood recharges in six seconds. You can also press G or tap Flood.",
+  );
   const bowGuide = row(
     "Bow · index + pinky",
     "Hold up your index finger and pinky, with your middle and ring fingers curled. Move the sight over a piece. Once the sight turns green, curl just your pinky to shoot one foam arrow. Hold the sign longer for more power. Relax your hand to cancel. You can also aim with the mouse, hold B, then release B.",
@@ -936,6 +948,7 @@ $("camera").onclick = async () => {
         const wasLaser = Boolean(palmLaser);
         const wasBow = Boolean(bowAim);
         const bow = g.bow;
+        if (g.flood) castFlood();
         if (bow && canUseTool()) {
           palmLaser = null;
           pointer = p;
@@ -1036,6 +1049,7 @@ document.addEventListener("keydown", (e) => {
   )
     return;
   const key = e.key.toLowerCase();
+  if (key === "g" && !e.repeat) castFlood();
   const ammoKey = { 1: "foam", 2: "blast", 3: "quake" }[key];
   if (ammoKey && !e.repeat) equip(ammoKey);
   if (!camera && pointer && canUseTool()) {
@@ -1146,6 +1160,11 @@ function frame(now) {
     }
     fx = fx.filter((f) => f.life > 0);
   }
+  const wait = Math.ceil(simulation().flood.wait);
+  const label = wait ? "Flood · " + wait + "s" : "Flood";
+  if ($("floodLabel").textContent !== label)
+    $("floodLabel").textContent = label;
+  $("floodButton").disabled = !!wait || !canUseTool() || !!bow;
   const status =
     inDepth && yard.sim.battle
       ? battleStatus(yard.sim.battle)

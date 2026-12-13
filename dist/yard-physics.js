@@ -1,3 +1,4 @@
+import { Flood } from "./flood.js";
 import { CraterRecovery, liftFrozen } from "./crater-recovery.js";
 import { arrowTypes, craterDepth, ageBursts } from "./arrow-types.js";
 import { newBattle, startWave, advanceBattle, runnerTypes } from "./battle.js";
@@ -76,6 +77,7 @@ export class DepthWorld {
     this.arrowType = "foam";
     this.shotHits = new Map();
     this.bursts = [];
+    this.flood = new Flood();
     this.terrain = null;
     this.recovery = new CraterRecovery();
     this.terrainVersion = 0;
@@ -500,6 +502,23 @@ export class DepthWorld {
       } else this.remove(spent);
     }
     if (this.battle) advanceBattle(this, dt);
+    if (this.flood.active) {
+      const crest =
+        this.layout.front - this.flood.progress * this.layout.length;
+      for (const b of this.parts) {
+        if (b.frost || this.held?.body === b) continue;
+        const strength = this.flood.strength(
+          (b.position.z - crest) / this.layout.length,
+          b.position.y / 3.1,
+        );
+        if (!strength) continue;
+        b.wakeUp();
+        if (b.kind === "runner") b.stun = Math.max(b.stun || 0, 0.8);
+        b.velocity.z -= Math.max(0, 7.3 + b.velocity.z) * strength * 12 * dt;
+        b.velocity.y += Math.max(0, 2.1 - b.velocity.y) * strength * 9 * dt;
+      }
+    }
+    this.flood.step(dt);
     ageBursts(this.bursts, dt);
     for (const b of this.parts) if (b.airborne) this.orientArrow(b);
     this.world.step(dt);
@@ -520,6 +539,7 @@ export class DepthWorld {
         : {}),
       ...(this.battle ? { battle: { ...this.battle } } : {}),
       version: 1,
+      ...(this.flood.wait ? { floodAge: this.flood.age } : {}),
       mode: this.mode,
       laserMode: this.laserMode,
       won: this.won,
@@ -558,6 +578,7 @@ export class DepthWorld {
   restore(data) {
     this.reset(false, data.key === "battle");
     this.laserMode = data.laserMode === "burn" ? "burn" : "freeze";
+    this.flood = new Flood(data.floodAge);
     this.arrowType = Object.hasOwn(arrowTypes, data.arrowType)
       ? data.arrowType
       : "foam";

@@ -1,3 +1,4 @@
+import { Flood } from "./flood.js";
 import { CraterRecovery, liftFrozen } from "./crater-recovery.js";
 import { arrowTypes, ageBursts, craterDepth } from "./arrow-types.js";
 import { expose } from "./thermal.js";
@@ -170,6 +171,7 @@ export class Sandbox {
     this.laserMode = "freeze";
     this.arrowType = "foam";
     this.bursts = [];
+    this.flood = new Flood();
     this.shotHits = new Set();
     this.profile = null;
     this.recovery = new CraterRecovery();
@@ -579,6 +581,24 @@ export class Sandbox {
         Body.setAngle(b, Math.atan2(b.velocity.y, b.velocity.x));
     }
     if (spent) this.remove(spent);
+    if (this.flood.active) {
+      this.armed = true;
+      for (const b of this.bodies) {
+        if (b.isStatic || b === this.drag?.bodyB) continue;
+        const strength = this.flood.strength(
+          b.position.x / this.width - this.flood.progress,
+          (floorY - b.position.y) / 155,
+        );
+        if (strength)
+          Body.setVelocity(b, {
+            x:
+              b.velocity.x +
+              Math.max(0, this.width / 165 - b.velocity.x) * strength * 0.14,
+            y: b.velocity.y - Math.max(0, 4.2 + b.velocity.y) * strength * 0.19,
+          });
+      }
+    }
+    this.flood.step(1 / 120);
     ageBursts(this.bursts, 1 / 120);
     Engine.update(this.engine, 1000 / 120);
     for (const arrow of this.shotHits) this.resolveShot(arrow);
@@ -607,6 +627,7 @@ export class Sandbox {
     const bs = this.bodies;
     return {
       version: 1,
+      ...(this.flood.wait ? { floodAge: this.flood.age } : {}),
       width: this.width,
       key: this.key,
       gantry: this.gantry,
@@ -651,6 +672,7 @@ export class Sandbox {
     this.clear();
     this.key = data.key;
     this.gantry = data.gantry;
+    this.flood = new Flood(data.floodAge);
     this.arrowType = Object.hasOwn(arrowTypes, data.arrowType)
       ? data.arrowType
       : "foam";

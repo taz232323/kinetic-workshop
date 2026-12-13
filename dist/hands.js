@@ -1,3 +1,4 @@
+import { WaveGesture } from "./flood.js";
 const clamp = (n) => Math.max(0, Math.min(1, n));
 const alpha = (cutoff, dt) => 1 - Math.exp(-2 * Math.PI * cutoff * dt);
 
@@ -141,6 +142,9 @@ export function mapHand(point, aspect, bounds, reach = 0.76) {
 
 export class HandTracker {
   bowGesture = new BowGesture();
+  waveGesture = new WaveGesture();
+  wristWave = new WaveGesture();
+  waveLock = 0;
   time = null;
   held = false;
   ready = false;
@@ -161,6 +165,8 @@ export class HandTracker {
   }
   miss() {
     this.bowGesture.reset();
+    this.waveGesture.reset(null, 0);
+    this.wristWave.reset(null, 0);
     this.palmSince = null;
     this.missing = true;
     this.pending = null;
@@ -246,6 +252,40 @@ export class HandTracker {
       (p, i) => ({ x: p.x + (1 - points[i].x) / 5, y: p.y + points[i].y / 5 }),
       { x: 0, y: 0 },
     );
+    if (!open || resumed || side !== this.waveSide) {
+      this.waveGesture.reset(null, now);
+      this.wristWave.reset(null, now);
+    }
+    this.waveSide = side;
+    let flood = false;
+    if (open && now >= this.waveLock) {
+      const sweep = this.waveGesture.sample(
+        { x: center.x * aspect, y: center.y },
+        now,
+        Math.max(0.09, Math.min(0.19, g.palm * 0.83)),
+      );
+      // A wave hinged at the wrist moves the fingertips even when the palm
+      // center barely travels. Subtract the wrist to isolate that rotation.
+      const fingersX =
+        [8, 12, 16, 20].reduce((sum, i) => sum + points[i].x, 0) / 4;
+      const tilt = this.wristWave.sample(
+        { x: (fingersX - points[0].x) * aspect, y: center.y },
+        now,
+        Math.max(0.065, Math.min(0.16, g.palm * 0.62)),
+      );
+      flood = sweep || tilt;
+      if (flood) {
+        this.waveLock = now + 500;
+        this.waveGesture.reset(null, now);
+        this.wristWave.reset(null, now);
+      }
+    }
+    const waving =
+      open &&
+      (now < this.waveLock ||
+        this.waveGesture.returning ||
+        this.wristWave.returning);
+    if (waving) this.palmSince = now;
     if (!open || resumed || !this.palmCenter) this.palmCenter = center;
     else {
       const dt = Math.max(0.001, (now - this.centerTime) / 1000),
@@ -268,8 +308,11 @@ export class HandTracker {
       releaseAt,
       bow,
       openPalmCandidate: open,
+      flood,
       laser:
-        open && now - this.palmSince >= 105 ? { ...this.palmCenter } : null,
+        open && !waving && now - this.palmSince >= 105
+          ? { ...this.palmCenter }
+          : null,
       pinched: this.held,
       ready: this.ready,
       canFlick: !bow && this.ready && !this.held && g.ratio >= 0.48 && !resumed,

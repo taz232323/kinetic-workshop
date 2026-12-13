@@ -1,3 +1,4 @@
+import { FloodView } from "./flood-view.js";
 import { runnerTypes } from "./battle.js";
 import { arrowTypes } from "./arrow-types.js";
 import * as T from "./vendor/three.module.min.js";
@@ -689,6 +690,7 @@ export class YardView {
         box(depot, 0.36, 0.14, 0.2, 0x67e7bb, 4.55 + i * 0.43, 0.2, 6.48),
       );
     this.burstModels = new Map();
+    this.flood = new FloodView(this.scene);
     this.marker = mesh(
       this.scene,
       new T.TorusGeometry(0.38, 0.055, 10, 32),
@@ -1016,6 +1018,7 @@ export class YardView {
       draw && (aimed?.p || this.groundPoint(draw.uv)),
     );
     this.drawBursts(s.bursts);
+    this.flood.draw(s.flood, s.layout);
     this.effects.draw(contact, this.beamOrigin, s.laserMode, dt);
     this.prepare(s);
     this.marker.visible = !!s.target && !s.won;
