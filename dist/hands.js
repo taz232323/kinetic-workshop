@@ -73,7 +73,7 @@ export class BowGesture {
       this.release = null;
       const age = now - this.start;
       this.charge = Math.min(1, age / 900);
-      return { charge: this.charge, ready: age >= bowDrawTime };
+      return { elapsed: age, charge: this.charge, ready: age >= bowDrawTime };
     }
     if (this.start == null) return null;
     if (
@@ -83,6 +83,7 @@ export class BowGesture {
     ) {
       this.release ??= now;
       const result = {
+        elapsed: this.lastSign - this.start,
         charge: this.charge,
         ready: true,
         releasing: true,
@@ -98,6 +99,7 @@ export class BowGesture {
     // tracking gap, or different finger combination cancels the draw.
     if (base && fingers[3] === "unclear" && now - this.lastSign < 110)
       return {
+        elapsed: this.lastSign - this.start,
         charge: this.charge,
         ready: this.lastSign - this.start >= bowDrawTime,
       };

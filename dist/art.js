@@ -97,7 +97,7 @@ export function paintPart(c, a) {
   c.lineJoin = "round";
   c.lineCap = "round";
   if (k === "arrow") {
-    paintArrow(c, w);
+    paintArrow(c, w, a.arrowType);
     return;
   }
   if (k === "crate") {
@@ -569,9 +569,20 @@ export function paintGrabber(c, jaw, available, holding) {
 }
 export function renderWorld(c, s, v, input, fx) {
   background(c, s, v);
+  if (s.profile)
+    for (let i = 0; i < s.profile.length; i++) {
+      const h = s.profile[i];
+      if (!h) continue;
+      c.fillStyle = "#715648";
+      c.fillRect(i * 10, floorY - 1, 10, h + 1);
+      c.fillStyle = "#523e39";
+      c.fillRect(i * 10, floorY + h - 4, 10, 4);
+      c.fillStyle = "#a78366";
+      c.fillRect(i * 10 + 1, floorY + h * 0.5, 5, 1.6);
+    }
   for (const m of input.floorMarks || []) {
     c.save();
-    c.translate(m.x, floorY + 1);
+    c.translate(m.x, s.surfaceY(m.x) + 1);
     c.globalAlpha = 0.75 * Math.min(1, m.life);
     c.beginPath();
     c.ellipse(0, 0, 13, 3, 0, 0, 2 * Math.PI);
@@ -589,11 +600,19 @@ export function renderWorld(c, s, v, input, fx) {
     c.restore();
   }
   for (const b of s.bodies) {
-    const h = Math.max(0, floorY - b.bounds.max.y),
+    const h = Math.max(0, s.surfaceY(b.position.x) - b.bounds.max.y),
       radius = Math.max(4, (b.bounds.max.x - b.bounds.min.x) * 0.45);
     c.fillStyle = "rgba(60,65,46," + Math.max(0.015, 0.13 - h * 0.0006) + ")";
     c.beginPath();
-    c.ellipse(b.position.x + 3, floorY - 1, radius, 2.7, 0, 0, 7);
+    c.ellipse(
+      b.position.x + 3,
+      s.surfaceY(b.position.x) - 1,
+      radius,
+      2.7,
+      0,
+      0,
+      7,
+    );
     c.fill();
   }
   if (s.tether) {
@@ -639,6 +658,37 @@ export function renderWorld(c, s, v, input, fx) {
         c.lineTo(i + 6, r);
       }
       c.stroke();
+    }
+    c.restore();
+  }
+  for (const burst of s.bursts) {
+    const t = burst.age / 0.65,
+      quake = burst.type === "quake",
+      r = burst.radius * (1 - (1 - t) ** 2);
+    c.save();
+    c.translate(burst.x, burst.y);
+    c.globalAlpha = Math.max(0, 1 - t);
+    c.strokeStyle = quake ? "#885ce3" : "#ef7545";
+    c.fillStyle = quake ? "#a784ef24" : "#ffac5829";
+    c.lineWidth = 2 + 4 * (1 - t);
+    c.beginPath();
+    c.arc(0, 0, r, 0, 2 * Math.PI);
+    c.fill();
+    c.stroke();
+    c.strokeStyle = quake ? "#e4dcff" : "#ffedaf";
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+    c.stroke();
+    for (let i = 0; i < 14; i++) {
+      const a = i * 2.4;
+      c.fillStyle = i % 2 ? "#ffdc9b" : quake ? "#a981da" : "#d7734c";
+      c.fillRect(
+        Math.cos(a) * r * 0.8,
+        Math.sin(a) * r * 0.8 + 20 * t * t,
+        4,
+        3,
+      );
     }
     c.restore();
   }

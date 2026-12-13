@@ -1,3 +1,4 @@
+import { arrowTypes, ageBursts, craterDepth } from "./arrow-types.js";
 import { expose } from "./thermal.js";
 const { Engine, Bodies, Body, Composite, Constraint, Query, Vector, Events } =
   Matter;
@@ -116,7 +117,15 @@ export class Sandbox {
     });
     Events.on(this.engine, "collisionStart", (e) => {
       for (const { bodyA: a, bodyB: b } of e.pairs) {
-        a.airborne = b.airborne = false;
+        for (const part of [a, b]) {
+          if (
+            part.airborne &&
+            part.plugin.art?.arrowType &&
+            part.plugin.art.arrowType !== "foam"
+          )
+            this.shotHits.add(part);
+          part.airborne = false;
+        }
         const speed = Vector.magnitude(
           Vector.sub(Body.getVelocity(a), Body.getVelocity(b)),
         );
@@ -158,6 +167,10 @@ export class Sandbox {
     this.tether = null;
     this.marked = null;
     this.laserMode = "freeze";
+    this.arrowType = "foam";
+    this.bursts = [];
+    this.shotHits = new Set();
+    this.profile = null;
     this.won = false;
     this.armed = false;
     this.tipped = new Set();
@@ -173,6 +186,7 @@ export class Sandbox {
       b.friction = 0.85;
     }
     Composite.add(this.engine.world, walls);
+    this.floorBodies = [walls[0]];
   }
   reset(key) {
     this.clear();
@@ -444,7 +458,62 @@ export class Sandbox {
   bowOrigin() {
     return { x: this.width * 0.085, y: floorY - 78 };
   }
-  shootArrow(to, charge) {
+  surfaceY(x) {
+    const i = Math.max(
+      0,
+      Math.min((this.profile?.length || 1) - 1, Math.floor(x / 10)),
+    );
+    return floorY + (this.profile?.[i] || 0);
+  }
+  rebuildFloor() {
+    for (const b of this.floorBodies) Composite.remove(this.engine.world, b);
+    this.floorBodies = [];
+    for (let i = 0; i < this.profile.length; ) {
+      const depth = this.profile[i];
+      let j = i + 1;
+      while (j < this.profile.length && this.profile[j] === depth) j++;
+      const w = (j - i) * 10;
+      this.floorBodies.push(
+        Bodies.rectangle(i * 10 + w / 2, floorY + depth + 55, w, 110, {
+          isStatic: true,
+          friction: 0.85,
+        }),
+      );
+      i = j;
+    }
+    Composite.add(this.engine.world, this.floorBodies);
+  }
+  resolveShot(b) {
+    const type = b.plugin.art.arrowType,
+      quake = type === "quake",
+      p = { ...b.position },
+      radius = quake ? 160 : 115;
+    this.remove(b);
+    if (quake) {
+      this.profile ||= Array(Math.ceil(this.width / 10)).fill(0);
+      this.profile = this.profile.map((h, i) =>
+        Math.min(
+          48,
+          h + Math.round(craterDepth(Math.abs(i * 10 + 5 - p.x), 77, 35)),
+        ),
+      );
+      this.rebuildFloor();
+    }
+    this.bursts.push({ type, ...p, radius, age: 0 });
+    for (const part of this.bodies) {
+      const d = Vector.sub(part.position, p),
+        r = Vector.magnitude(d);
+      if (r >= radius || part.isStatic) continue;
+      const power = (1 - r / radius) * (quake ? 12 : 16);
+      Body.setVelocity(part, {
+        x: part.velocity.x + (power * d.x) / Math.max(1, r),
+        y: part.velocity.y + power * Math.min(-0.5, d.y / Math.max(1, r)),
+      });
+    }
+  }
+  shootArrow(to, charge, type = this.arrowType) {
+    if (!Object.hasOwn(arrowTypes, type) || (type !== "foam" && charge < 1))
+      return false;
     const arrows = this.bodies.filter((b) => b.label === "arrow");
     if (arrows.length >= 16) this.remove(arrows[0]);
     if (this.bodies.length >= 220) return false;
@@ -461,7 +530,13 @@ export class Sandbox {
           (1000 / 60) ** 2 *
           frames,
     };
-    const b = this.piece("arrow", from.x, from.y, { w: 39, h: 7 });
+    const b = this.piece(
+      "arrow",
+      from.x,
+      from.y,
+      { w: 39, h: 7 },
+      { arrowType: type },
+    );
     b.frictionAir = 0;
     b.airborne = true;
     Body.setAngle(b, Math.atan2(v.y, v.x));
@@ -481,7 +556,10 @@ export class Sandbox {
         Body.setAngle(b, Math.atan2(b.velocity.y, b.velocity.x));
     }
     if (spent) this.remove(spent);
+    ageBursts(this.bursts, 1 / 120);
     Engine.update(this.engine, 1000 / 120);
+    for (const arrow of this.shotHits) this.resolveShot(arrow);
+    this.shotHits.clear();
     if (!this.armed || this.won || this.marked) return;
     const bodies = this.bodies;
     let win = false;
@@ -510,6 +588,8 @@ export class Sandbox {
       key: this.key,
       gantry: this.gantry,
       laserMode: this.laserMode,
+      arrowType: this.arrowType,
+      ...(this.profile ? { profile: [...this.profile] } : {}),
       won: this.won,
       armed: this.armed,
       tipped: bs
@@ -546,6 +626,13 @@ export class Sandbox {
     this.clear();
     this.key = data.key;
     this.gantry = data.gantry;
+    this.arrowType = Object.hasOwn(arrowTypes, data.arrowType)
+      ? data.arrowType
+      : "foam";
+    if (data.profile) {
+      this.profile = [...data.profile];
+      this.rebuildFloor();
+    }
     this.laserMode = data.laserMode === "burn" ? "burn" : "freeze";
     this.won = data.won;
     this.armed = Boolean(data.armed);

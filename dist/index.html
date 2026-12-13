@@ -92,6 +92,25 @@
         </div>
         <div id="toast" role="status"></div>
       </section>
+      <section class="loadout" aria-label="Bow and battle controls">
+        <div class="quiver" role="group" aria-label="Arrow type">
+          <strong>Quiver</strong>
+          <button data-arrow="foam">Foam</button>
+          <button data-arrow="blast" title="Explodes on impact">
+            Blast <small>1.5s</small>
+          </button>
+          <button
+            data-arrow="quake"
+            title="Sends a shockwave and opens a crater"
+          >
+            Shockwave <small>2.2s</small>
+          </button>
+        </div>
+        <div id="battleBar" hidden>
+          <span id="gateStatus" role="status"></span
+          ><button id="waveButton" class="yellow">Start wave 1</button>
+        </div>
+      </section>
       <section class="tray">
         <div class="traytitle">
           <span data-icon="box"></span>

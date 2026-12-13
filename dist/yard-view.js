@@ -1,3 +1,4 @@
+import { arrowTypes } from "./arrow-types.js";
 import * as T from "./vendor/three.module.min.js";
 import { PalmEffects } from "./palm-effects.js";
 import { shapes } from "./yard-physics.js";
@@ -217,7 +218,7 @@ function partModel(b) {
     mesh(
       p,
       geo("arrow-cap", () => new T.SphereGeometry(0.105, 12, 8)),
-      mat(0xf09851),
+      mat(arrowTypes[b.arrowType || "foam"].color),
       0,
       0,
       -0.46,
@@ -226,6 +227,30 @@ function partModel(b) {
       const fin = box(p, 0.25, 0.04, 0.24, 0x399e8c, 0, 0, 0.36);
       fin.rotation.z = angle;
     }
+  } else if (k === "runner") {
+    const enamel = 0xdb6845,
+      shell = 0x334849,
+      mint = 0x69f7cf;
+    box(p, 0.76, 0.49, 0.57, enamel, 0, 0.02, 0);
+    box(p, 0.54, 0.32, 0.5, 0xeab65f, 0, 0.47, 0);
+    box(p, 0.49, 0.14, 0.07, shell, 0, 0.49, 0.25);
+    for (const side of [-1, 1]) {
+      box(p, 0.125, 0.055, 0.045, mint, side * 0.13, 0.49, 0.295);
+      box(p, 0.17, 0.32, 0.26, shell, side * 0.42, 0.015, 0);
+    }
+    box(p, 0.34, 0.1, 0.04, shell, 0, 0.07, 0.3);
+    box(p, 0.23, 0.033, 0.045, mint, 0, 0.07, 0.325);
+    const legs = [];
+    for (const side of [-1, 1]) {
+      const leg = new T.Group();
+      p.add(leg);
+      leg.position.set(side * 0.22, -0.2, 0);
+      box(leg, 0.16, 0.34, 0.17, shell, 0, -0.14, 0);
+      box(leg, 0.23, 0.21, 0.22, enamel, 0, -0.38, 0);
+      box(leg, 0.27, 0.15, 0.43, shell, 0, -0.53, 0.07);
+      legs.push(leg);
+    }
+    p.userData.legs = legs;
   } else if (k === "ball") {
     mesh(
       p,
@@ -278,15 +303,29 @@ function partModel(b) {
 }
 function environment(scene) {
   const { ink, steel, cream, yellow, green } = palette;
-  box(scene, 12.3, 0.35, 20.3, ink, 0, -0.2, -2);
+  for (const x of [-6.08, 6.08]) box(scene, 0.16, 0.35, 20.3, ink, x, -0.2, -2);
+  for (const z of [-12.08, 8.08]) box(scene, 12, 0.35, 0.16, ink, 0, -0.2, z);
   const floor = mesh(
     scene,
-    new T.PlaneGeometry(12, 20),
-    floorSkin,
+    new T.PlaneGeometry(12, 20, 24, 40),
+    floorSkin.clone(),
     0,
     0.003,
     -2,
   );
+  const fg = floor.geometry,
+    indexes = [];
+  for (let j = 1; j <= 40; j++)
+    for (let i = 0; i < 24; i++) {
+      const a = j * 25 + i;
+      indexes.push(a, a + 1, a - 25, a + 1, a - 24, a - 25);
+    }
+  fg.setIndex(indexes);
+  fg.setAttribute(
+    "color",
+    new T.Float32BufferAttribute(new Float32Array(25 * 41 * 3).fill(1), 3),
+  );
+  floor.material.vertexColors = true;
   floor.rotation.x = -Math.PI / 2;
   floor.castShadow = false;
   for (const x of [-6.14, 6.14])
@@ -326,16 +365,23 @@ function environment(scene) {
   }
   const brace = box(scene, 0.1, 1.64, 0.14, green, -5.39, 3.96, 1.8);
   brace.rotation.z = -0.77;
-  const apron = mesh(
-    scene,
-    new T.PlaneGeometry(180, 180),
-    mat(0xbecdc4),
-    0,
-    -0.41,
-    -2,
-  );
-  apron.rotation.x = -Math.PI / 2;
-  apron.castShadow = false;
+  for (const [w, d, x, z] of [
+    [84, 180, -48, -2],
+    [84, 180, 48, -2],
+    [12, 80, 0, -52],
+    [12, 80, 0, 48],
+  ]) {
+    const apron = mesh(
+      scene,
+      new T.PlaneGeometry(w, d),
+      mat(0xbecdc4),
+      x,
+      -0.41,
+      z,
+    );
+    apron.rotation.x = -Math.PI / 2;
+    apron.castShadow = false;
+  }
   // Low distant warehouses keep the play surface and silhouettes distinct.
   for (const [x, z, w, h, d] of [
     [-15, -23, 7, 3.1, 4],
@@ -372,6 +418,7 @@ function environment(scene) {
         z + d * 0.5,
       );
   }
+  return floor;
 }
 // Local -Z follows the nocked arrow, matching the projectile mesh.
 class YardBow {
@@ -430,6 +477,9 @@ class YardBow {
     group.lookAt(destination);
     group.rotateY(Math.PI);
     group.rotateZ(-0.22);
+    this.arrow.children[1].material = mat(
+      arrowTypes[draw.type || "foam"].color,
+    );
     const span = 1 - 0.12 * draw.charge,
       pull = 0.35 + 0.55 * draw.charge;
     this.limbs.scale.y = span;
@@ -476,7 +526,44 @@ export class YardView {
     });
     sun.shadow.normalBias = 0.025;
     sun.shadow.bias = -0.00025;
-    environment(this.scene);
+    this.floor = environment(this.scene);
+    this.battleDecor = new T.Group();
+    this.scene.add(this.battleDecor);
+    for (const z of [-10.9, 6.1]) {
+      const color = z < 0 ? 0xff7353 : 0x4feac3;
+      for (const x of [-5.1, 5.1]) {
+        box(this.battleDecor, 0.4, 1.65, 0.5, 0x354c4a, x, 0.8, z);
+        box(this.battleDecor, 0.46, 0.24, 0.56, color, x, 1.55, z);
+      }
+      for (let i = -8; i <= 8; i++)
+        box(this.battleDecor, 0.38, 0.018, 0.1, color, i * 0.57, 0.018, z);
+    }
+    // The far loading bays frame each incoming lane. Gate lights at the
+    // near end show the remaining defense points directly in the playfield.
+    const depot = this.battleDecor;
+    box(depot, 10.8, 2.7, 1.35, 0x455953, 0, 0.98, -12.98);
+    box(depot, 11.15, 0.21, 1.6, 0x32443e, 0, 2.42, -12.98);
+    for (const x of [-3.25, 0, 3.25]) {
+      box(depot, 2.48, 1.99, 0.16, 0x283e3d, x, 0.84, -12.22);
+      for (let k = 0; k < 5; k++)
+        box(
+          depot,
+          2.16,
+          0.21,
+          0.09,
+          k % 2 ? 0x5d746a : 0x688074,
+          x,
+          0.14 + k * 0.34,
+          -12.1,
+        );
+      box(depot, 1.55, 0.11, 0.13, 0xff9859, x, 2.03, -12.1);
+    }
+    this.gateLights = [];
+    for (let i = 0; i < 3; i++)
+      this.gateLights.push(
+        box(depot, 0.36, 0.14, 0.2, 0x67e7bb, 4.55 + i * 0.43, 0.2, 6.48),
+      );
+    this.burstModels = new Map();
     this.marker = mesh(
       this.scene,
       new T.TorusGeometry(0.38, 0.055, 10, 32),
@@ -514,7 +601,7 @@ export class YardView {
     const aspect = w / h;
     const target = new T.Vector3(0, 0.7, aspect < 1.35 ? -1.7 : 0.1);
     const direction = new T.Vector3(
-      aspect < 1.35 ? 0.16 : 0.88,
+      this.battleDecor.visible ? 0.18 : aspect < 1.35 ? 0.16 : 0.88,
       aspect < 1.35 ? 0.68 : 0.53,
       1,
     ).normalize();
@@ -553,6 +640,33 @@ export class YardView {
       .applyMatrix4(this.camera.matrixWorld);
   }
   prepare(s) {
+    this.battleDecor.visible = !!s.battle;
+    if (s.battle)
+      this.gateLights.forEach(
+        (lamp, i) =>
+          (lamp.material = mat(i < s.battle.gate ? 0x67e7bb : 0x9d5141)),
+      );
+    if (
+      this.terrainRef !== s.terrain ||
+      this.terrainVersion !== s.terrainVersion
+    ) {
+      this.terrainRef = s.terrain;
+      this.terrainVersion = s.terrainVersion;
+      const g = this.floor.geometry,
+        { position, color } = g.attributes;
+      for (let j = 0; j <= 40; j++)
+        for (let i = 0; i <= 24; i++) {
+          const h = s.terrain?.[i][40 - j] || 0,
+            n = j * 25 + i,
+            t = Math.min(1, -h * 1.2);
+          position.setZ(n, h);
+          color.setXYZ(n, 1 - 0.49 * t, 1 - 0.69 * t, 1 - 0.77 * t);
+        }
+      position.needsUpdate = color.needsUpdate = true;
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+      g.computeBoundingBox();
+    }
     for (const [b, m] of this.models)
       if (!s.parts.includes(b)) {
         this.scene.remove(m);
@@ -577,6 +691,11 @@ export class YardView {
         });
         m.userData.stage = stage;
       }
+      if (m.userData.legs)
+        m.userData.legs.forEach(
+          (leg, i) =>
+            (leg.rotation.x = Math.sin(b.stride + i * Math.PI) * 0.47),
+        );
       m.position.copy(b.position);
       m.quaternion.copy(b.quaternion);
       m.updateMatrixWorld(true);
@@ -626,7 +745,7 @@ export class YardView {
   contact(uv) {
     if (!uv) return null;
     const aimed = this.pick(uv);
-    const end = aimed ? aimed.p : this.plane(uv, 0.016);
+    const end = aimed ? aimed.p : this.groundPoint(uv);
     const direction = end.clone().sub(this.beamOrigin);
     this.ray.set(this.beamOrigin, direction.clone().normalize());
     this.ray.far = direction.length() + 0.008;
@@ -643,11 +762,106 @@ export class YardView {
       body: root.userData.body,
     };
   }
+  groundPoint(uv) {
+    this.cast(uv);
+    return (
+      this.ray.intersectObject(this.floor)[0]?.point || this.plane(uv, 0.016)
+    );
+  }
   bowTarget(uv) {
-    return this.pick(uv)?.p || this.plane(uv, 0.1);
+    return this.pick(uv)?.p || this.groundPoint(uv);
+  }
+  drawBursts(bursts) {
+    for (const [burst, g] of this.burstModels)
+      if (!bursts.includes(burst)) {
+        this.scene.remove(g);
+        g.userData.ring.material.dispose();
+        g.userData.flash?.material.dispose();
+        this.burstModels.delete(burst);
+      }
+    for (const b of bursts) {
+      let g = this.burstModels.get(b);
+      const quake = b.type === "quake";
+      if (!g) {
+        g = new T.Group();
+        this.scene.add(g);
+        this.burstModels.set(b, g);
+        const ring = mesh(
+          g,
+          geo("impact-halo", () => new T.TorusGeometry(1, 0.037, 6, 60)),
+          new T.MeshBasicMaterial({
+            color: quake ? 0xb080ff : 0xffb15c,
+            transparent: true,
+            depthWrite: false,
+          }),
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.castShadow = false;
+        g.userData.ring = ring;
+        if (b.type === "blast") {
+          const flash = mesh(
+            g,
+            geo("blast-flash", () => new T.IcosahedronGeometry(1, 1)),
+            new T.MeshBasicMaterial({
+              color: 0xffd478,
+              transparent: true,
+              depthWrite: false,
+            }),
+          );
+          flash.castShadow = false;
+          g.userData.flash = flash;
+        }
+        const shards = (g.userData.shards = []);
+        for (let i = 0; i < 17; i++) {
+          const chip = mesh(
+            g,
+            geo("impact-chip", () => new T.OctahedronGeometry(0.14)),
+            mat(
+              quake
+                ? i % 2
+                  ? 0x8d69ce
+                  : 0xcdb6fe
+                : i % 2
+                  ? 0xff7941
+                  : 0xffca5f,
+            ),
+          );
+          chip.castShadow = false;
+          shards.push(chip);
+        }
+        g.position.set(b.x, b.y + 0.09, b.z);
+      }
+      const t = b.age / 0.65,
+        r = b.radius * (1 - (1 - t) ** 2);
+      g.userData.ring.scale.setScalar(Math.max(0.05, r));
+      g.userData.ring.material.opacity = 1 - t;
+      if (g.userData.flash) {
+        const flash = g.userData.flash;
+        flash.scale.setScalar(b.radius * (0.18 + 0.47 * Math.sin(t * Math.PI)));
+        flash.position.y = 0.58 * t;
+        flash.material.color.setRGB(
+          1,
+          0.37 + 0.56 * (1 - t),
+          0.1 + 0.5 * (1 - t),
+        );
+        flash.material.opacity = Math.max(0, 0.95 - 1.25 * t);
+      }
+      g.userData.shards.forEach((chip, i) => {
+        const a = i * 2.4,
+          reach = r * (0.48 + (i % 4) * 0.13);
+        chip.position.set(
+          Math.cos(a) * reach,
+          (0.6 + (i % 5) * 0.24) * Math.sin(Math.PI * t),
+          Math.sin(a) * reach,
+        );
+        chip.scale.setScalar(1.3 * (1 - t));
+        chip.rotation.x = a + t * 5;
+      });
+    }
   }
   draw(s, aim, contact = null, dt = 0, draw = null) {
     this.bow.draw(draw, draw && s.bowOrigin(), draw && this.bowTarget(draw.uv));
+    this.drawBursts(s.bursts);
     this.effects.draw(contact, this.beamOrigin, s.laserMode, dt);
     this.prepare(s);
     this.marker.visible = !!s.target && !s.won;

@@ -731,3 +731,70 @@ dialog p {
   font-size: 22px;
   white-space: nowrap;
 }
+
+.loadout,
+.quiver,
+#battleBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.loadout {
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.quiver strong,
+#gateStatus {
+  font-weight: 700;
+  font-size: 13px;
+}
+.quiver strong {
+  margin-right: 3px;
+}
+.quiver button,
+#waveButton {
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 13px;
+  gap: 5px;
+}
+.quiver button[aria-pressed="true"] {
+  background: #305447;
+  color: #fff;
+  border-color: #305447;
+}
+.quiver [data-arrow="blast"][aria-pressed="true"] {
+  background: #973e29;
+  border-color: #973e29;
+}
+.quiver [data-arrow="quake"][aria-pressed="true"] {
+  background: #64478f;
+  border-color: #64478f;
+}
+.quiver small {
+  font: inherit;
+  font-size: 11px;
+  opacity: 0.83;
+}
+#battleBar[hidden],
+#waveButton[hidden] {
+  display: none;
+}
+@media (max-width: 650px) {
+  .quiver,
+  #battleBar {
+    gap: 5px;
+  }
+  .loadout {
+    gap: 7px;
+  }
+  .quiver button {
+    padding: 5px 8px;
+  }
+  .loadout:has(#battleBar:not([hidden])) #battleBar {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

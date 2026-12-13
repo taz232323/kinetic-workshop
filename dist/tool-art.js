@@ -1,6 +1,7 @@
+import { arrowTypes } from "./arrow-types.js";
 // The workshop bow and its foam arrows share the brass, teal and walnut
 // palette of the yard's other tools. Draw the overlay in logical pixels.
-export function paintArrow(ctx, length = 39) {
+export function paintArrow(ctx, length = 39, type = "foam") {
   const tail = -length / 2,
     tip = length / 2;
   ctx.save();
@@ -23,14 +24,22 @@ export function paintArrow(ctx, length = 39) {
     ctx.fill();
     ctx.stroke();
   }
-  ctx.fillStyle = "#dd8748";
+  ctx.fillStyle = arrowTypes[type].color;
   ctx.beginPath();
   ctx.roundRect(tip - 6, -3.6, 7.5, 7.2, 2.8);
   ctx.fill();
   ctx.stroke();
   ctx.restore();
 }
-export function paintBow(ctx, origin, aim, scale, charge, ready) {
+export function paintBow(
+  ctx,
+  origin,
+  aim,
+  scale,
+  charge,
+  ready,
+  type = "foam",
+) {
   ctx.save();
   ctx.translate(origin.x, origin.y);
   ctx.rotate(Math.atan2(aim.y - origin.y, aim.x - origin.x));
@@ -65,7 +74,7 @@ export function paintBow(ctx, origin, aim, scale, charge, ready) {
   ctx.fillStyle = "#246e65";
   ctx.fillRect(3, -7, 7, 14);
   ctx.translate(back + 20, 0);
-  paintArrow(ctx, 43);
+  paintArrow(ctx, 43, type);
   ctx.restore();
   paintSight(ctx, aim, scale, charge, ready);
 }

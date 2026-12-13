@@ -1,8 +1,11 @@
+import { arrowTypes, craterDepth, ageBursts } from "./arrow-types.js";
+import { newBattle, startWave, advanceBattle } from "./battle.js";
 import { expose } from "./thermal.js";
 import * as C from "./vendor/cannon-es.js";
 
 export const yardLimits = { left: -6, right: 6, back: -12, front: 8 };
 export const shapes = {
+  runner: { size: [0.87, 1.65, 0.75], mass: 1.4 },
   arrow: { size: [0.14, 0.14, 1.0], mass: 0.55 },
   ball: { r: 0.48, mass: 1.6 },
   crate: { size: [1.38, 1.38, 1.38], mass: 2.1 },
@@ -51,12 +54,26 @@ export class DepthWorld {
     this.world = new C.World({ gravity: vec([0, -9.81, 0]), allowSleep: true });
     this.world.broadphase = new C.SAPBroadphase(this.world);
     this.world.solver.iterations = 16;
+    this.runnerMaterial = new C.Material("runner");
+    this.groundMaterial = new C.Material("yard floor");
+    this.world.addContactMaterial(
+      new C.ContactMaterial(this.runnerMaterial, this.groundMaterial, {
+        friction: 0,
+        restitution: 0,
+      }),
+    );
     this.world.defaultContactMaterial.friction = 0.49;
     this.world.defaultContactMaterial.restitution = 0.12;
     this.parts = [];
     this.joints = [];
     this.anchors = [];
     this.group = 0;
+    this.battle = null;
+    this.arrowType = "foam";
+    this.shotHits = new Map();
+    this.bursts = [];
+    this.terrain = null;
+    this.terrainVersion = 0;
     this.target = null;
     this.won = false;
     this.shot = null;
@@ -64,15 +81,16 @@ export class DepthWorld {
     this.mode = "throw";
     this.laserMode = "freeze";
     const boundary = (loc, half) => {
-      this.world.addBody(
-        new C.Body({
-          mass: 0,
-          position: vec(loc),
-          shape: new C.Box(vec(half)),
-        }),
-      );
+      const boundaryBody = new C.Body({
+        mass: 0,
+        position: vec(loc),
+        shape: new C.Box(vec(half)),
+      });
+      this.world.addBody(boundaryBody);
+      return boundaryBody;
     };
-    boundary([0, -0.5, -2], [6.3, 0.5, 10.3]);
+    this.ground = boundary([0, -0.5, -2], [6.3, 0.5, 10.3]);
+    this.ground.material = this.groundMaterial;
     boundary([-6.15, 5, -2], [0.15, 6, 10.3]);
     boundary([6.15, 5, -2], [0.15, 6, 10.3]);
     boundary([0, 5, -12.15], [6.3, 6, 0.15]);
@@ -88,6 +106,81 @@ export class DepthWorld {
     this.target = this.add("barrel", [0, 3.54, -6.6]);
     for (let i = 0; i < 4; i++)
       this.add("domino", [3.55, 0.73, -4.4 - i * 0.93]);
+  }
+  resetBattle() {
+    this.reset(false);
+    this.battle = newBattle();
+    for (const [x, z] of [
+      [-4.6, -4],
+      [4.6, -1],
+    ])
+      this.add("crate", [x, 0.71, z]);
+  }
+  startWave() {
+    if (this.battle) startWave(this.battle);
+  }
+  defeat(bot) {
+    if (!this.parts.includes(bot)) return;
+    if (this.battle) this.battle.stopped++;
+    this.remove(bot);
+  }
+  installTerrain(data) {
+    this.world.removeBody(this.ground);
+    this.terrain = data;
+    const shape = new C.Heightfield(data, {
+      elementSize: 0.5,
+      minValue: -2.5,
+      maxValue: 0,
+    });
+    this.ground = new C.Body({
+      mass: 0,
+      material: this.groundMaterial,
+      shape,
+      position: vec([-6, 0, 8]),
+    });
+    this.ground.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+    this.world.addBody(this.ground);
+    this.terrainVersion++;
+    for (const b of this.parts) if (!b.frost) b.wakeUp();
+  }
+  crater(x, z) {
+    const grid =
+      this.terrain || Array.from({ length: 25 }, () => Array(41).fill(0));
+    for (let i = 1; i < 24; i++)
+      for (let j = 1; j < 40; j++) {
+        const d = Math.hypot(i * 0.5 - 6 - x, 8 - j * 0.5 - z);
+        grid[i][j] = Math.max(-2.4, grid[i][j] - craterDepth(d, 2.45, 1.85));
+      }
+    this.installTerrain(grid);
+  }
+  resolveShot(arrow, hit) {
+    const type = arrow.arrowType || "foam";
+    if (type === "foam") {
+      if (hit.body.kind === "runner") this.defeat(hit.body);
+      return;
+    }
+    const p = hit.point,
+      quake = type === "quake",
+      radius = quake ? 4.3 : 3.2;
+    this.remove(arrow);
+    if (quake) this.crater(p.x, p.z);
+    this.bursts.push({ type, x: p.x, y: p.y, z: p.z, radius, age: 0 });
+    for (const b of [...this.parts]) {
+      const delta = b.position.vsub(p),
+        d = delta.length();
+      if (d > radius) continue;
+      if (b.kind === "runner" && (!quake || b === hit.body)) {
+        this.defeat(b);
+        continue;
+      }
+      if (b.frost) continue;
+      const force = (1 - d / radius) * (quake ? 8 : 10);
+      delta.scale(1 / Math.max(0.1, d), delta);
+      delta.y = Math.max(0.5, delta.y);
+      b.wakeUp();
+      b.applyImpulse(delta.scale(force * b.mass));
+      if (b.kind === "runner") b.stun = 1;
+    }
   }
   piece(kind, at, group = 0) {
     const spec = shapes[kind];
@@ -105,13 +198,26 @@ export class DepthWorld {
       sleepSpeedLimit: 0.08,
       sleepTimeLimit: 0.5,
     });
+    if (kind === "runner") {
+      b.material = this.runnerMaterial;
+      b.fixedRotation = true;
+      b.updateMassProperties();
+      b.stride = 0;
+      b.lane = at[0];
+    }
     b.airborne = false;
     b.frost = 0;
     b.heat = 0;
     b.kind = kind;
     b.group = group;
     b.addEventListener("collide", ({ body, contact }) => {
-      if (b.kind === "arrow") b.airborne = false;
+      if (b.kind === "arrow" && b.airborne) {
+        b.airborne = false;
+        this.shotHits.set(b, {
+          body,
+          point: b.position.vadd(contact.bi === b ? contact.ri : contact.rj),
+        });
+      }
       const speed = Math.abs(contact.getImpactVelocityAlongNormal());
       if (speed > 2 && (!body.mass || body.id > b.id)) this.onImpact(speed);
       if (
@@ -197,6 +303,7 @@ export class DepthWorld {
     this.joints.splice(this.joints.indexOf(c), 1);
   }
   remove(b) {
+    if (this.held?.body === b) this.release();
     const removed = new Set(
       b.group ? this.parts.filter((p) => p.group === b.group) : [b],
     );
@@ -278,7 +385,9 @@ export class DepthWorld {
   bowOrigin() {
     return vec([1.65, 1.85, 7.1]);
   }
-  shootArrow(to, charge) {
+  shootArrow(to, charge, type = this.arrowType) {
+    if (!Object.hasOwn(arrowTypes, type) || (type !== "foam" && charge < 1))
+      return false;
     const arrows = this.parts.filter((b) => b.kind === "arrow");
     if (arrows.length >= 16) this.remove(arrows[0]);
     if (this.parts.length >= 160) return false;
@@ -291,6 +400,7 @@ export class DepthWorld {
     to.vsub(from, arrow.velocity);
     arrow.velocity.scale(1 / flight, arrow.velocity);
     arrow.velocity.y += 4.905 * flight;
+    arrow.arrowType = type;
     arrow.linearDamping = 0;
     arrow.airborne = true;
     this.orientArrow(arrow);
@@ -329,14 +439,25 @@ export class DepthWorld {
         !this.held;
       if (expose(b, exposed ? this.laserMode : null, this.setFrost)) spent = b;
     }
-    if (spent) this.remove(spent);
+    if (spent) {
+      if (spent.kind === "runner") this.defeat(spent);
+      else this.remove(spent);
+    }
+    if (this.battle) advanceBattle(this, dt);
+    ageBursts(this.bursts, dt);
     for (const b of this.parts) if (b.airborne) this.orientArrow(b);
     this.world.step(dt);
+    for (const [arrow, hit] of this.shotHits)
+      if (this.parts.includes(arrow)) this.resolveShot(arrow, hit);
+    this.shotHits.clear();
   }
   snapshot() {
     const bodies = [...this.parts, ...this.anchors];
     return {
-      key: "depth",
+      key: this.battle ? "battle" : "depth",
+      arrowType: this.arrowType,
+      ...(this.terrain ? { terrain: this.terrain.map((row) => [...row]) } : {}),
+      ...(this.battle ? { battle: { ...this.battle } } : {}),
       version: 1,
       mode: this.mode,
       laserMode: this.laserMode,
@@ -345,6 +466,10 @@ export class DepthWorld {
       shot: this.parts.indexOf(this.shot),
       parts: this.parts.map((b) => ({
         kind: b.kind,
+        ...(b.kind === "arrow" ? { arrowType: b.arrowType || "foam" } : {}),
+        ...(b.kind === "runner"
+          ? { stride: b.stride, lane: b.lane, stun: b.stun || 0 }
+          : {}),
         ...(b.airborne ? { airborne: true } : {}),
         frost: b.frost,
         heat: b.heat,
@@ -366,6 +491,11 @@ export class DepthWorld {
   restore(data) {
     this.reset(false);
     this.laserMode = data.laserMode === "burn" ? "burn" : "freeze";
+    this.arrowType = Object.hasOwn(arrowTypes, data.arrowType)
+      ? data.arrowType
+      : "foam";
+    if (data.key === "battle") this.battle = { ...newBattle(), ...data.battle };
+    if (data.terrain) this.installTerrain(data.terrain.map((row) => [...row]));
     this.mode = data.mode === "grab" ? "grab" : "throw";
     for (const p of data.parts) {
       const b = this.piece(p.kind, p.p, p.group);
@@ -373,7 +503,15 @@ export class DepthWorld {
       b.velocity.set(...p.v);
       b.angularVelocity.set(...p.w);
       b.airborne = p.kind === "arrow" && !!p.airborne;
-      if (p.kind === "arrow") b.linearDamping = 0;
+      if (p.kind === "arrow") {
+        b.linearDamping = 0;
+        b.arrowType = p.arrowType || "foam";
+      }
+      if (p.kind === "runner") {
+        b.stride = p.stride || 0;
+        b.stun = p.stun || 0;
+        b.lane = p.lane ?? p.p[0];
+      }
       b.heat = p.heat || 0;
       this.setFrost(b, p.frost || 0);
       this.group = Math.max(this.group, p.group);

@@ -1,3 +1,4 @@
+import { arrowTypes, drawState } from "./arrow-types.js";
 import { paintBow, paintSideLaser, paintSight } from "./tool-art.js";
 import { Vec3 } from "./vendor/cannon-es.js";
 import { Sandbox, scenes, catalog, floorY } from "./physics.js";
@@ -65,13 +66,15 @@ let yard,
   palmLaser = null,
   laserSampleTime = 0,
   bowAim = null,
-  bowKeyStart = null;
+  bowKeyStart = null,
+  pointerBow = false,
+  equipmentChanged = 0;
 function simulation() {
   return inDepth ? yard.sim : world;
 }
 function canUseTool() {
   return (
-    pointerId === null &&
+    (pointerId === null || pointerBow) &&
     !held() &&
     !modal.open &&
     !paused &&
@@ -81,6 +84,11 @@ function canUseTool() {
 }
 function fireBow(draw) {
   if (!draw || !canUseTool()) return;
+  const type = simulation().arrowType;
+  if (type !== "foam" && !draw.ready) {
+    toast("Keep drawing until the sight turns green.", 900);
+    return false;
+  }
   let destination = draw.point;
   if (inDepth) {
     const point = yard.view.bowTarget(uv(destination));
@@ -88,7 +96,10 @@ function fireBow(draw) {
   }
   if (!simulation().shootArrow(destination, draw.charge))
     toast("Parts limit reached");
-  else if (sound) effect("bow", draw.point, 3);
+  else {
+    if (sound) effect("bow", draw.point, 3);
+    return true;
+  }
 }
 
 const depthScene = {
@@ -96,11 +107,20 @@ const depthScene = {
   menu: "Long yard · 3D",
   goal: "Hit the striped drum",
 };
+const battleScene = {
+  title: "Battle Yard",
+  menu: "Battle yard · 3D",
+  goal: "Defend the gate",
+};
 function info() {
-  return inDepth ? depthScene : scenes[world.key];
+  return inDepth
+    ? yard.sim.battle
+      ? battleScene
+      : depthScene
+    : scenes[world.key];
 }
 function key() {
-  return inDepth ? "depth" : world.key;
+  return inDepth ? (yard.sim.battle ? "battle" : "depth") : world.key;
 }
 function held() {
   return inDepth ? yard.sim.held : world.drag;
@@ -119,12 +139,23 @@ function begin(p, t, hand = false) {
 function modeControls() {
   $("depthModes").hidden = !inDepth;
   $("laserModes").hidden = false;
+  for (const btn of document.querySelectorAll("[data-arrow]"))
+    btn.setAttribute(
+      "aria-pressed",
+      btn.dataset.arrow === simulation().arrowType,
+    );
+  $("battleBar").hidden = !(inDepth && yard.sim.battle);
   for (const mode of ["freeze", "burn"])
     $(mode + "Mode").setAttribute(
       "aria-pressed",
       simulation().laserMode === mode,
     );
-  $("throwMode").textContent = camera ? "Throw" : "Aim throw";
+  $("throwMode").textContent =
+    inDepth && yard.sim.battle && !camera
+      ? "Bow"
+      : camera
+        ? "Throw"
+        : "Aim throw";
   if (inDepth) {
     for (const [id, mode] of [
       ["throwMode", "throw"],
@@ -145,9 +176,45 @@ function modeControls() {
     $("inputHint").textContent = camera
       ? "Pinch to grab. Flick to push. Show an open palm for the laser."
       : "Drag to grab. Swipe to flick. Hold F for the laser.";
+  if (inDepth && yard.sim.battle && !camera && yard.sim.mode === "throw")
+    $("inputHint").textContent =
+      "Hold on the yard, aim, then release to fire. Hold F for the laser.";
   $("inputHint").textContent += camera
     ? " Bow 🤘: raise index + pinky, aim, then curl your pinky."
     : " Hold B to draw the bow. Release to shoot.";
+}
+function equip(type) {
+  if (!Object.hasOwn(arrowTypes, type)) return;
+  simulation().arrowType = type;
+  bowAim = bowKeyStart = null;
+  pointerBow = false;
+  equipmentChanged = performance.now();
+  modeControls();
+}
+for (const btn of document.querySelectorAll("[data-arrow]"))
+  btn.onclick = () => equip(btn.dataset.arrow);
+$("waveButton").onclick = () => {
+  if (!inDepth || !yard.sim.battle) return;
+  if (["lost", "won"].includes(yard.sim.battle.phase)) startScene("battle");
+  paused = false;
+  yard.sim.startWave();
+  sync();
+  canvas.focus({ preventScroll: true });
+};
+function battleStatus(b) {
+  const gate = "Gate " + b.gate + "/3 · " + b.stopped + " stopped";
+  if ($("gateStatus").textContent !== gate) $("gateStatus").textContent = gate;
+  const btn = $("waveButton");
+  btn.hidden = b.phase === "active";
+  const label =
+    b.phase === "lost" || b.phase === "won"
+      ? "Play again"
+      : "Start wave " + (b.wave + 1);
+  if (btn.textContent !== label) btn.textContent = label;
+  if (b.phase === "lost") return "Gate overrun";
+  if (b.phase === "won") return "Gate defended!";
+  if (b.phase === "between") return "Wave " + b.wave + " cleared";
+  return b.phase === "ready" ? "Defend the gate" : "Wave " + b.wave + " / 3";
 }
 for (const [id, mode] of [
   ["throwMode", "throw"],
@@ -278,10 +345,16 @@ function sync() {
   $("audio").setAttribute("aria-label", sound ? "Mute sound" : "Enable sound");
   $("reset").innerHTML = icon("reset");
 }
-for (const [key, s] of Object.entries({ depth: depthScene, ...scenes }))
+for (const [key, s] of Object.entries({
+  battle: battleScene,
+  depth: depthScene,
+  ...scenes,
+}))
   $("scene").add(new Option(s.menu, key));
 function cancelHold() {
   palmLaser = null;
+  pointerBow = false;
+  equipmentChanged = performance.now();
   keyboardLaser = false;
   bowAim = bowKeyStart = null;
   yard?.cancel();
@@ -309,6 +382,7 @@ function select(k) {
     );
 }
 function startScene(key, snapshot = null, name = "") {
+  const previousArrow = simulation()?.arrowType || "foam";
   const previousMode = simulation()?.laserMode || "freeze";
   cancelHold();
   select(null);
@@ -318,13 +392,13 @@ function startScene(key, snapshot = null, name = "") {
   savedScene = snapshot;
   paused = Boolean(snapshot?.paused);
   world.width = normalWidth();
-  inDepth = key === "depth";
+  inDepth = key === "depth" || key === "battle";
   if (inDepth) {
     try {
       yard ??= new DepthYard($("yard3d"), toast, (speed) => {
         if (sound) effect("impact", { x: 0, y: 0 }, speed);
       });
-      yard.reset(snapshot);
+      yard.reset(snapshot, key === "battle");
     } catch (error) {
       console.error(error);
       inDepth = false;
@@ -339,7 +413,10 @@ function startScene(key, snapshot = null, name = "") {
     if (snapshot) world.restore(snapshot);
     else world.reset(key);
   }
-  if (!snapshot) simulation().laserMode = previousMode;
+  if (!snapshot) {
+    simulation().laserMode = previousMode;
+    simulation().arrowType = previousArrow;
+  }
   $("yard3d").hidden = !inDepth;
   canvas.closest(".arena").classList.toggle("depth-yard", inDepth);
   modeControls();
@@ -511,6 +588,17 @@ canvas.onpointerdown = (e) => {
   const p = loc(e);
   pointer = p;
   if (place(p)) return;
+  if (
+    inDepth &&
+    yard.sim.battle &&
+    yard.sim.mode === "throw" &&
+    !paused &&
+    !camera
+  ) {
+    pointerBow = true;
+    bowKeyStart = performance.now();
+    return;
+  }
   holdOwner = "pointer";
   swiping = !begin(p, performance.now());
   throwSamples = [{ p, t: performance.now() }];
@@ -524,11 +612,22 @@ canvas.onpointermove = (e) => {
     if (!camera || selection) pointer = p;
     return;
   }
+  if (pointerBow) {
+    pointer = p;
+    return;
+  }
   track(p, performance.now(), swiping);
 };
 function pointerUp(e) {
   if (e.pointerId !== pointerId) return;
-  if (e.type === "pointerup") releaseThrow(performance.now());
+  if (e.type === "pointerup") {
+    if (pointerBow && bowKeyStart !== null)
+      fireBow({
+        point: loc(e),
+        ...drawState(simulation().arrowType, performance.now() - bowKeyStart),
+      });
+    else releaseThrow(performance.now());
+  }
   cancelHold();
   pointerId = null;
   if (e.pointerType === "touch") pointer = null;
@@ -649,6 +748,15 @@ $("help").onclick = () => {
     row(
       "Ball throw",
       "Pinch a ball, push your hand toward the webcam, then open your fingers while moving. A faster push sends it farther.",
+    );
+  row(
+    "Quiver",
+    "Foam is quick. Blast needs 1.5 seconds and scatters nearby pieces on impact. Shockwave needs 2.2 seconds, pushes a wider area and opens a crater. Release after the sight turns green. Use 1, 2 or 3 to switch arrows.",
+  );
+  if (inDepth && yard.sim.battle)
+    row(
+      "Battle Yard",
+      "Start a wave and defend the mint gate from advancing robots. Three breaches end the round. Clear three waves to win. Freeze, burn, or shoot moving robots, or open a pit in their path.",
     );
   const bowGuide = row(
     "Bow · index + pinky",
@@ -833,17 +941,22 @@ $("camera").onclick = async () => {
           last = null;
           laserSampleTime = performance.now();
           if (bow.fire) {
-            if (bowAim) fireBow(bowAim);
+            const fired = bowAim && fireBow(bowAim);
             bowAim = null;
-            handStatus("Arrow released");
+            handStatus(fired ? "Arrow released" : "Draw again");
           } else if (!bow.settling) {
             if (!bow.releasing)
               bowAim = {
                 point: { ...p },
-                charge: bow.charge,
-                ready: bow.ready,
+                ...drawState(
+                  simulation().arrowType,
+                  Math.min(bow.elapsed, performance.now() - equipmentChanged),
+                  true,
+                ),
               };
-            handStatus(bow.ready ? "Bow ready · curl pinky" : "Drawing bow");
+            handStatus(
+              bowAim?.ready ? "Bow ready · curl pinky" : "Drawing bow",
+            );
           }
           return;
         }
@@ -922,12 +1035,14 @@ document.addEventListener("keydown", (e) => {
   )
     return;
   const key = e.key.toLowerCase();
+  const ammoKey = { 1: "foam", 2: "blast", 3: "quake" }[key];
+  if (ammoKey && !e.repeat) equip(ammoKey);
   if (!camera && pointer && canUseTool()) {
     if (key === "f" && bowKeyStart === null) {
       keyboardLaser = true;
       e.preventDefault();
     }
-    if (key === "b" && !e.repeat && !keyboardLaser) {
+    if (key === "b" && !e.repeat && !keyboardLaser && !pointerBow) {
       bowKeyStart = performance.now();
       bowAim = { point: { ...pointer }, charge: 0, ready: false };
       e.preventDefault();
@@ -951,11 +1066,11 @@ document.addEventListener("keydown", (e) => {
 });
 document.addEventListener("keyup", (e) => {
   if (e.key.toLowerCase() === "f") keyboardLaser = false;
-  if (e.key.toLowerCase() === "b" && bowKeyStart !== null) {
+  if (e.key.toLowerCase() === "b" && !pointerBow && bowKeyStart !== null) {
     if (pointer)
       fireBow({
         point: pointer,
-        charge: Math.min(1, (performance.now() - bowKeyStart) / 900),
+        ...drawState(simulation().arrowType, performance.now() - bowKeyStart),
       });
     bowAim = bowKeyStart = null;
   }
@@ -975,7 +1090,7 @@ document.addEventListener("visibilitychange", () => {
     }
   }
 });
-startScene("depth");
+startScene("battle");
 let prev = 0,
   acc = 0;
 function frame(now) {
@@ -985,11 +1100,9 @@ function frame(now) {
   const freshHand =
     camera && handVisible && performance.now() - laserSampleTime < 160;
   if (bowKeyStart !== null && pointer && canFire) {
-    const charge = Math.min(1, (now - bowKeyStart) / 900);
     bowAim = {
       point: pointer,
-      charge: Math.max(0, charge),
-      ready: charge >= 0.35,
+      ...drawState(simulation().arrowType, now - bowKeyStart),
     };
   }
   const bow = canFire && (freshHand || bowKeyStart !== null) ? bowAim : null;
@@ -999,14 +1112,15 @@ function frame(now) {
     else if (!camera && keyboardLaser && pointer) laser = pointer;
   }
   const contact = inDepth && laser ? yard.view.contact(uv(laser)) : null;
-  if (!inDepth && laser && laser.y > floorY) laser = { x: laser.x, y: floorY };
+  if (!inDepth && laser && laser.y > world.surfaceY(laser.x))
+    laser = { x: laser.x, y: world.surfaceY(laser.x) };
   const sideHit = !inDepth && laser ? world.hit(laser) : null;
   if (!paused && !modal.open) {
     const simDt = dt * (slow ? 0.25 : 1);
     if (!inDepth) {
       for (const m of floorMarks) m.life -= simDt;
       floorMarks = floorMarks.filter((m) => m.life > 0);
-      if (laser && !sideHit && laser.y >= floorY - 7) {
+      if (laser && !sideHit && laser.y >= world.surfaceY(laser.x) - 7) {
         const mode = world.laserMode;
         let mark = floorMarks.at(-1);
         if (!mark || mark.mode !== mode || Math.abs(mark.x - laser.x) > 7) {
@@ -1031,27 +1145,31 @@ function frame(now) {
     }
     fx = fx.filter((f) => f.life > 0);
   }
-  const status = inDepth
-    ? yard.sim.won
-      ? "Target hit ✓"
-      : yard.sim.target
-        ? yard.sim.target.kind === "barrel"
-          ? "Hit the striped drum"
-          : "Hit the marked piece"
-        : "Free build"
-    : world.won
-      ? "Challenge complete ✓"
-      : world.marked
-        ? "Hit the marked piece"
-        : world.key === "domino"
-          ? "Tip every domino · " +
-            world.tipped.size +
-            "/" +
-            world.bodies.filter((b) => b.plugin.art.target === "domino").length
-          : world.key === "wreck" &&
-              !world.bodies.some((b) => b.plugin.art.target === "roof")
-            ? "Free build"
-            : info().goal;
+  const status =
+    inDepth && yard.sim.battle
+      ? battleStatus(yard.sim.battle)
+      : inDepth
+        ? yard.sim.won
+          ? "Target hit ✓"
+          : yard.sim.target
+            ? yard.sim.target.kind === "barrel"
+              ? "Hit the striped drum"
+              : "Hit the marked piece"
+            : "Free build"
+        : world.won
+          ? "Challenge complete ✓"
+          : world.marked
+            ? "Hit the marked piece"
+            : world.key === "domino"
+              ? "Tip every domino · " +
+                world.tipped.size +
+                "/" +
+                world.bodies.filter((b) => b.plugin.art.target === "domino")
+                  .length
+              : world.key === "wreck" &&
+                  !world.bodies.some((b) => b.plugin.art.target === "roof")
+                ? "Free build"
+                : info().goal;
   if ($("goal").textContent !== status) $("goal").textContent = status;
   const { dpr, scale, ox, oy } = view;
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * ox, dpr * oy);
@@ -1077,7 +1195,9 @@ function frame(now) {
       yard.trajectory(),
       contact,
       paused || modal.open ? 0 : dt * (slow ? 0.25 : 1),
-      bow ? { uv: uv(bow.point), charge: bow.charge } : null,
+      bow
+        ? { uv: uv(bow.point), charge: bow.charge, type: yard.sim.arrowType }
+        : null,
     );
     if (pointer && showClaw && !laser && !bow) {
       ctx.save();
@@ -1121,7 +1241,15 @@ function frame(now) {
   );
   if (laser) paintSideLaser(ctx, laser, view, world.laserMode, now);
   if (bow)
-    paintBow(ctx, world.bowOrigin(), bow.point, scale, bow.charge, bow.ready);
+    paintBow(
+      ctx,
+      world.bowOrigin(),
+      bow.point,
+      scale,
+      bow.charge,
+      bow.ready,
+      world.arrowType,
+    );
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

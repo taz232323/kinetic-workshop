@@ -6,9 +6,13 @@ A browser physics playground with webcam, pointer, and touch controls. The parts
 
 From this directory, run `python3 -m http.server 8129 --bind 127.0.0.1 --directory dist`, then open http://localhost:8129. Camera use requires localhost or HTTPS.
 
+## Battle Yard
+
+The opening map is a three-wave defense game. Select **Start wave 1** and stop the walking robots before three reach the mint gate. Start the next wave when ready. In Bow mode, hold the mouse or touch the yard, aim while drawing, then release. Hand tracking and the B key also work. The gate, waves, robots, and crater geometry are included in saved builds.
+
 ## Long Yard
 
-The opening scene is a 20-metre 3D yard. Hold a part in **Aim throw**, point at a destination, and release. The dotted arc previews the shot. In **Grab**, lift by dragging or pinching. Scroll while holding with a mouse, or move a pinched hand toward or away from the webcam, to change depth. Select a part from the bin to place it on the floor or stack it on a piece.
+Long Yard is a 20-metre 3D sandbox. Hold a part in **Aim throw**, point at a destination, and release. The dotted arc previews the shot. In **Grab**, lift by dragging or pinching. Scroll while holding with a mouse, or move a pinched hand toward or away from the webcam, to change depth. Select a part from the bin to place it on the floor or stack it on a piece.
 
 With hand tracking, pinch a ball, push toward the webcam, and open your fingers during the push. Release speed controls the throw.
 
@@ -18,7 +22,9 @@ The yard uses metres and a fixed 120 Hz physics step. In `dist/yard-physics.js`,
 
 Choose **Freeze** or **Burn**, then face an open palm toward the webcam. Freeze holds a piece in place for four seconds after contact. Burn thaws it and consumes it with sustained exposure. With the mouse, point and hold **F**.
 
-For the foam bow, raise your index finger and pinky with the middle and ring fingers folded. Move your index fingertip to aim. When the sight turns green, curl just your pinky to release one arrow. A longer draw gives the arrow more speed. Opening your whole hand or losing tracking cancels the draw. With the mouse, aim and hold **B**, then release. Arrows collide with pieces and can trigger marked targets in both physics engines.
+For the bow, raise your index finger and pinky with the middle and ring fingers folded. Move your index fingertip to aim. When the sight turns green, curl just your pinky to release one arrow. A longer draw gives the arrow more speed. Opening your whole hand or losing tracking cancels the draw. With the mouse, aim and hold **B**, then release. Arrows collide with pieces and can trigger marked targets in both physics engines.
+
+The quiver works in every map. Foam fires quickly. Blast requires 1.5 seconds of draw and scatters nearby pieces on impact. Shockwave requires 2.2 seconds, pushes a larger area and excavates the collision surface. Release when the sight turns green. Keys 1, 2, and 3 switch arrow types. The charge timings live in `dist/arrow-types.js`, and `dist/battle.js` controls waves and runners.
 
 ## Extend the game
 

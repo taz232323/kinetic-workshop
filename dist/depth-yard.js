@@ -10,10 +10,11 @@ export class DepthYard {
     this.view = new YardView(canvas);
     this.sim = new DepthWorld(() => toast("Target hit!", 2200), impact);
   }
-  reset(data) {
+  reset(data, battle = false) {
     this.view.effects.reset();
     this.cancel();
     if (data) this.sim.restore(data);
+    else if (battle) this.sim.resetBattle();
     else this.sim.reset();
     this.view.prepare(this.sim);
   }
@@ -33,16 +34,14 @@ export class DepthYard {
       return false;
     }
     const hit = this.view.pick(uv),
-      base = hit ? hit.p : this.view.plane(uv, 0);
+      base = hit ? hit.p : this.view.groundPoint(uv);
     if (hit) {
       hit.body.updateAABB();
       base.y = hit.body.aabb.upperBound.y;
     }
     const p = [
       base.x,
-      Math.max(0, base.y) +
-        (kind === "dummy" ? 2.04 : halfHeight(kind)) +
-        0.025,
+      base.y + (kind === "dummy" ? 2.04 : halfHeight(kind)) + 0.025,
       base.z,
     ];
     this.sim.add(kind, p, angle);
@@ -145,7 +144,7 @@ export class DepthYard {
     }
     if (this.sim.mode === "throw" && !paused) {
       const hit = this.view.pick(uv, b),
-        to = hit ? asVec(hit.p) : asVec(this.view.plane(uv, 0));
+        to = hit ? asVec(hit.p) : asVec(this.view.groundPoint(uv));
       to.z = Math.max(-11.6, Math.min(7.6, to.z + g.depth));
       to.y += hit ? 0.03 : halfHeight(b.kind);
       const travel = Math.hypot(
